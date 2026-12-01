@@ -42,6 +42,11 @@ Windows 11: use WSL2 and `bash scripts/setup_wsl.sh` (WINDOWS.md). Exit codes: 0
 2 prerequisite missing (incl. a chosen agent CLI missing or not answering READY), 3 no task accepted
 yet, 4 run not OK, 5 an agent CLI went down mid-run (signed out or rate-limited). On exit 5 nothing
 was recorded for the unfinished idea, so re-running the same command retries it.
+6 = `--no-docker` run: tasks generated and exported, Harbor NOT run. Every task still needs the
+official nop 0.0 / oracle 1.0 check with Docker before submission; the run-stage check keeps its
+Harbor lines FAIL until then.
+
+    scripts\run_factory.ps1 --no-docker --workdir .run --implementer claude --tester codex  # no Docker: exit 6
 
 Pieces: `python3 -m tf.featuregen run ...` (generation, resumable),
 `python3 -m tf.harbor_run calibrate|check <tasks>` (official matrix),

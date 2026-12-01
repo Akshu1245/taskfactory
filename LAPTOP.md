@@ -35,6 +35,8 @@ Exit codes:
 - 4 = run not OK (FAIL lines are printed).
 - 5 = an agent CLI went down mid-run (signed out, rate-limited). Fix it, then re-run the same command;
   the unfinished idea is retried, not lost.
+- 6 = `--no-docker` run: tasks generated, Harbor NOT run. Validate every task with Docker
+  (`python3 -m tf.harbor_run calibrate` then `check`) before submission.
 
 Exit 0 does NOT mean ready to upload. After the video, SUBMISSION.md and tfseal, every line of
 `python3 -m tf.submission_check --tasks .run/out/tasks --stage final` must show PASS.

@@ -85,8 +85,11 @@ def build(out: Path) -> tuple[str, str, str]:
     for role, prov in (info.get("roles") or {}).items():
         models.append(f"- {role}: `{prov}` (vendor {info.get('vendors', {}).get(prov, '?')}, "
                       f"CLI {info.get('cli_versions', {}).get(prov, 'n/a')})")
+    harbor_ran = any((t / "tests/harbor_validation.json").exists() for t in tasks)
     models += ["- Agent calls (signed, hash-chained receipts): " + (", ".join(f"{p} {n}" for p, n in calls.items()) or "none"),
-               f"- Harbor: {info.get('harbor', '?')}; Python {info.get('python', '?')}; pytest 9.2.0; Docker",
+               (f"- Harbor: {info.get('harbor', '?')}; Python {info.get('python', '?')}; pytest 9.2.0; Docker"
+                if harbor_ran else
+                f"- Harbor: NOT RUN (no harbor_validation.json in any task); Python {info.get('python', '?')}; pytest 9.2.0"),
                f"- Receipt key fingerprint: `{info.get('receipt_key_fingerprint', '?')}` ({info.get('receipt_key_source', '?')})",
                "- Development of the pipeline itself: Claude (Anthropic) as a coding assistant.",
                "- Each model's exact version is whatever the signed-in CLI used; the CLI version is recorded above."]

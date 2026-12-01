@@ -417,7 +417,7 @@ def test_agent_test_command_matches_the_agents_shell():
     assert win.endswith("Select-Object -Last 15")
 
 
-def _runner(tmp_path, tasks_n, check_rc, gen_rc=0, problems=(), agent_problems=()):
+def _runner(tmp_path, tasks_n, check_rc, gen_rc=0, problems=(), agent_problems=(), extra=(), pre=None):
     from tf import run_factory as rf
     calls = []
     out = tmp_path / "w" / "out"
@@ -431,11 +431,46 @@ def _runner(tmp_path, tasks_n, check_rc, gen_rc=0, problems=(), agent_problems=(
         if "tf.submission_check" in cmd:
             return check_rc
         return 0
-    steps = {"preflight": lambda: list(problems), "agents": lambda roles: list(agent_problems),
+    pre = [] if pre is None else pre
+    steps = {"preflight": lambda **kw: pre.append(kw) or list(problems),
+             "agents": lambda roles: list(agent_problems),
              "keep_awake": lambda: (lambda: None),
              "prepare": lambda w, s, k: Path(sys.executable), "run": fake_run}
-    rc = rf.main(["--workdir", str(tmp_path / "w")], steps=steps)
+    rc = rf.main(["--workdir", str(tmp_path / "w"), *extra], steps=steps)
     return rc, calls
+
+
+def test_no_docker_exits_6_and_never_calls_harbor(tmp_path, capsys):
+    pre = []
+    rc, calls = _runner(tmp_path / "a", 5, 1, extra=["--no-docker"], pre=pre)
+    assert rc == 6                                                     # generated, Harbor NOT run
+    assert pre == [{"no_docker": True}]                                # docker/harbor not required
+    assert not any("tf.harbor_run" in c for c in calls)                # never calls Harbor
+    assert any("tf.submission_check" in c and "run" in c for c in calls)
+    rep = next(c for c in calls if "tf.report" in c)
+    assert "--write" not in rep                                        # TECHNICAL/SUBMISSION untouched
+    last = capsys.readouterr().out.strip().splitlines()[-1]
+    assert last == "GENERATED: 5 tasks. HARBOR NOT RUN: validate with Docker before submission."
+    rc, calls = _runner(tmp_path / "b", 5, 0, extra=["--no-docker"])
+    assert rc == 6                                                     # never 0, even if the check passed
+    rc, calls = _runner(tmp_path / "c", 0, 0, gen_rc=3, extra=["--no-docker"])
+    assert rc == 3                                                     # nothing generated
+    rc, calls = _runner(tmp_path / "d", 2, 0, gen_rc=5, extra=["--no-docker"])
+    assert rc == 5                                                     # agent down still wins
+    rc, calls = _runner(tmp_path / "e", 0, 0, agent_problems=["tester 'codex' did not answer READY"],
+                        extra=["--no-docker"])
+    assert rc == 2 and calls == []                                     # agents are still probed
+    pre = []
+    _runner(tmp_path / "f", 5, 0, pre=pre)
+    assert pre == [{}]                                                 # default path: full preflight
+
+
+def test_no_docker_preflight_skips_only_docker_and_harbor(monkeypatch):
+    from tf import run_factory as rf
+    monkeypatch.setattr(rf.shutil, "which", lambda t: None)            # nothing installed
+    full, nod = rf.preflight(), rf.preflight(no_docker=True)
+    assert any("docker" in p for p in full) and any("harbor" in p for p in full)
+    assert nod == ["missing: git (install Git)"]                       # git is still required
 
 
 def test_runner_exit_codes(tmp_path):
@@ -452,3 +487,55 @@ def test_runner_exit_codes(tmp_path):
     assert rc == 0
     gen = next(c for c in calls if "tf.featuregen" in c)
     assert gen[gen.index("--adversaries") + 1] == "4" and "--stage" in next(c for c in calls if "tf.submission_check" in c)
+
+
+def _bare_task(root):
+    """A generated task folder with NO Harbor result (what --no-docker produces)."""
+    t = root / "tasks" / "click-demo"
+    for d in ("tests/feature", "solution"):
+        (t / d).mkdir(parents=True, exist_ok=True)
+    (t / "task.toml").write_text('[metadata]\ncategory = "help-output"\n')
+    (t / "instruction.md").write_text("# Add demo\n\nbody\n")
+    (t / "solution/patch.diff").write_text("+++ b/src/click/x.py\n+x = 1\n")
+    (t / "tests/fail_to_pass.json").write_text('["a::b"]'); (t / "tests/pass_to_pass.json").write_text('["c::d"]')
+    (t / "tests/feature/test_x.py").write_text("def test_x():\n    pass\n")
+    return t
+
+
+def test_report_and_gallery_do_not_claim_harbor_without_a_result(tmp_path):
+    from tf import report
+    t = _bare_task(tmp_path / "out")
+    full, _, _ = report.build(tmp_path / "out")
+    assert "Harbor: NOT RUN" in full and "; Docker" not in full
+    page = tmp_path / "g.html"
+    subprocess.run([sys.executable, str(Path(__file__).resolve().parent.parent / "scripts" / "build_gallery.py"), str(t.parent), str(page)], check=True)
+    html = page.read_text(encoding="utf-8")
+    assert "Harbor was run on 0 of 1 tasks" in html and "Each task was checked" not in html
+    (t / "tests/harbor_validation.json").write_text('{"nop": 0.0, "oracle": 1.0, "valid": true}')
+    subprocess.run([sys.executable, str(Path(__file__).resolve().parent.parent / "scripts" / "build_gallery.py"), str(t.parent), str(page)], check=True)
+    assert "Each task was checked" in page.read_text(encoding="utf-8")
+    assert "; Docker" in report.build(tmp_path / "out")[0]
+
+
+def test_pipeline_children_write_non_ascii_text(tmp_path, monkeypatch):
+    """Windows defaults to cp1252: Path.write_text('→') raised UnicodeEncodeError in every
+    pipeline step that stores model output. The runner must start its children in UTF-8 mode."""
+    from tf import run_factory as rf
+    monkeypatch.delenv("PYTHONUTF8", raising=False)
+    target = tmp_path / "spec.md"
+    seen = {}
+
+    def fake_run(cmd, cwd=None, tee=None):
+        cmd = [str(c) for c in cmd]
+        if "tf.featuregen" in cmd:   # stand-in for a pipeline child that stores model text
+            cp = subprocess.run([sys.executable, "-c", "import pathlib,sys; pathlib.Path(sys.argv[1]).write_text("
+                                 "'rule \u2192 arrow, \u2713 ok'); print(sys.flags.utf8_mode)", str(target)],
+                                capture_output=True, text=True)
+            seen.update(rc=cp.returncode, utf8=cp.stdout.strip(), err=cp.stderr[-300:])
+            return 3
+        return 0
+    steps = {"preflight": lambda **kw: [], "agents": lambda roles: [], "keep_awake": lambda: (lambda: None),
+             "prepare": lambda w, s, k: Path(sys.executable), "run": fake_run}
+    rf.main(["--workdir", str(tmp_path / "w"), "--no-docker"], steps=steps)
+    assert seen["rc"] == 0, seen["err"]
+    assert seen["utf8"] == "1" and target.read_text(encoding="utf-8") == "rule → arrow, ✓ ok"

@@ -66,12 +66,12 @@ def counts(p):
     return out
 hits = []
 for f in sorted(agent.rglob("*")):
-    rel = f.relative_to(agent)
+    rel = f.relative_to(agent).as_posix()   # same report on every OS (the verifier itself is Linux)
     if f.suffix in (".so", ".pyd") or f.name.endswith((".so", ".pyd")):
         hits.append(f"binary:{rel}")
     if not f.is_file() or f.suffix != ".py":
         continue
-    old, new = counts(base / rel), counts(f)
+    old, new = counts(base / f.relative_to(agent)), counts(f)
     hits += [f"{tok}@{rel}" for tok, n in new.items() if n > old.get(tok, 0)]
 print(" ".join(hits[:6]))
 '''

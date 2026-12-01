@@ -98,6 +98,15 @@ How the code handles native Windows:
 - `env K=V` command prefixes are parsed without a shell.
 - Tests that need fake POSIX CLIs are skipped.
 
+Without Docker, generate natively and validate later:
+
+    powershell -ExecutionPolicy Bypass -File scripts\run_factory.ps1 --no-docker --workdir .run --implementer claude --tester codex
+
+`--no-docker` needs only Python 3.11+, git and signed-in agent CLIs. It runs generation, export,
+report and gallery, never calls Harbor, and exits **6**. The last line is
+`GENERATED: N tasks. HARBOR NOT RUN: validate with Docker before submission.`
+The tasks are not validated until `tf.harbor_run calibrate` and `check` run with Docker.
+
 Harbor and the task Dockerfiles are Linux containers either way. If anything fails natively, use WSL2.
 
 ## Troubleshooting

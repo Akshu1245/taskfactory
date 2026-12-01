@@ -9,7 +9,11 @@ Exit codes: 0 RUN OK (>= 5 tasks, each Harbor nop 0.0 / oracle 1.0, calibrated, 
             3 no task accepted yet   4 run not OK (FAIL lines printed)
             5 an agent CLI went down mid-run (signed out, rate-limited, bad flags): nothing was
               recorded for the unfinished idea; fix the CLI and re-run the same command
+            6 --no-docker: tasks were generated and exported, but Harbor was NOT run; every task
+              still needs the official nop / oracle check with Docker before submission
 Exit 0 is NOT "ready to upload": the final stage also needs the video, links and tfseal key.
+--no-docker: no Docker or Harbor needed. Runs generation, export, report and gallery, then the
+run-stage check (its Harbor lines stay FAIL). Never exits 0.
 Resumable: re-running never re-spends model quota on finished candidates.
 """
 from __future__ import annotations
@@ -55,14 +59,20 @@ def in_wsl() -> bool:
     return hasattr(os, "uname") and "microsoft" in os.uname().release.lower()
 
 
-def preflight() -> list[str]:
+def preflight(no_docker: bool = False) -> list[str]:
     problems = []
     if sys.version_info < (3, 11):
         problems.append(f"Python 3.11+ required (found {sys.version.split()[0]})")
-    for tool, hint in [("git", "install Git"), ("docker", "install Docker Desktop (WSL2 backend on Windows)"),
-                       ("harbor", 'pip install "harbor==0.25.*"')]:
+    tools = [("git", "install Git")]
+    if not no_docker:
+        tools += [("docker", "install Docker Desktop (WSL2 backend on Windows)"),
+                  ("harbor", 'pip install "harbor==0.25.*"')]
+    for tool, hint in tools:
         if not shutil.which(tool):
             problems.append(f"missing: {tool} ({hint})")
+    if no_docker:
+        say("--no-docker: Docker and Harbor are not checked and will not be run")
+        return problems
     if shutil.which("docker") and subprocess.run(["docker", "info"], capture_output=True).returncode:
         problems.append("Docker is installed but not running (start Docker Desktop; on WSL enable "
                         "Settings > Resources > WSL Integration for your distro)")
@@ -165,11 +175,17 @@ def main(argv=None, steps=None) -> int:
     ap.add_argument("--adversaries", type=int, default=4)
     ap.add_argument("--skip-setup", action="store_true", help="reuse the existing venv as is")
     ap.add_argument("--extra-ca", help="corporate proxy root CA for Docker builds")
+    ap.add_argument("--no-docker", action="store_true",
+                    help="generate and export tasks without Docker/Harbor (exit 6); Harbor must still be run later")
     a = ap.parse_args(argv)
+    # Every pipeline step is a child Python that stores model text (specs, tests, diffs). On Windows
+    # the default text encoding is the ANSI code page (cp1252), where write_text('→') raises.
+    # UTF-8 mode (the default from Python 3.15, PEP 686) makes every child read and write UTF-8.
+    os.environ["PYTHONUTF8"] = "1"
     st = steps or {"preflight": preflight, "prepare": prepare, "run": run}
     py, me = sys.executable, [sys.executable, "-m"]
 
-    problems = st["preflight"]()
+    problems = st["preflight"](no_docker=True) if a.no_docker else st["preflight"]()
     if not problems:   # only spend a probe once the tools are there
         problems = st.get("agents", agent_problems)(
             {"implementer": a.implementer, "tester": a.tester, "adversary": a.adversary})
@@ -207,6 +223,8 @@ def _main(a, st, py, me) -> int:
     if not tasks:
         say(f"no task accepted yet: read {out / 'candidates.csv'}, then re-run (resumable)")
         return 3
+    if a.no_docker:
+        return _no_docker_tail(st, py, me, out, tasks)
     if st["run"]([*me, "tf.harbor_run", "calibrate", *tasks], cwd=ROOT):
         say("WARNING: some tasks failed regression calibration")
     st["run"]([*me, "tf.harbor_run", "check", *tasks], cwd=ROOT, tee=out / "harbor_check.jsonl")
@@ -219,6 +237,19 @@ def _main(a, st, py, me) -> int:
         return 0
     say(f"RUN NOT OK: see the FAIL lines above. Re-run (resumable) or send {out} to review.")
     return 4
+
+
+def _no_docker_tail(st, py, me, out: Path, tasks: list[Path]) -> int:
+    """--no-docker: report and gallery from the generated tasks, then the run-stage check.
+    Harbor is never called, and nothing claims it ran: the Harbor lines of the check stay FAIL.
+    tf.report runs without --write, so TECHNICAL.md / SUBMISSION.md are not filled from an
+    unvalidated run."""
+    st["run"]([*me, "tf.report", "--out", out], cwd=ROOT)
+    st["run"]([py, ROOT / "scripts" / "build_gallery.py", out / "tasks", out / "gallery.html"], cwd=ROOT)
+    say(f"Tasks: {out / 'tasks'}   Results: {out / 'RESULTS.md'}   Gallery: {out / 'gallery.html'}")
+    st["run"]([*me, "tf.submission_check", "--tasks", out / "tasks", "--stage", "run"], cwd=ROOT)
+    print(f"GENERATED: {len(tasks)} tasks. HARBOR NOT RUN: validate with Docker before submission.", flush=True)
+    return 6
 
 
 if __name__ == "__main__":
