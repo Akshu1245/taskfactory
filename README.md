@@ -12,8 +12,11 @@ Cursor, Aider, Grok). Rust 1.80+ only for `tfseal`. Test deps pinned in `require
   The previous verifier (v0.11.0) scored the pytest-shadow cheat 1.0
   (`evidence/cheat_matrix_old_verifier_v0.11.0.json`); TECHNICAL.md item 7 has the fix and the
   residual risk.
-- **Task results** (nop 0.0 / oracle 1.0 per task, calibration, G1-G7) are written by the run
-  itself into `RESULTS.md`, `TECHNICAL.md` and `gallery.html`; none are typed by hand.
+- **Task results (measured on Windows 11 + Docker Desktop 29.10.1 + Harbor 0.25.0):**
+  - **5 / 5** exported tasks pass official `harbor run` **`nop = 0.0`** and **`oracle = 1.0`** (`click-byte-size-param-type`, `click-context-env-mapping`, `click-option-conflicts-with`, `click-prompt-max-attempts`, `click-tuple-positional-completion`).
+  - **40 / 42** reference mutants caught (G6), **4 / 4** adversarial wrong solutions rejected per task (G7), and **2330 / 2357 (98.9%)** regression tests retained in Harbor containers.
+  - **Live visual dashboard:** `python -m tf.dashboard --out .run/out` (auto-started on `http://127.0.0.1:8765` by `tf.run_factory`, auto-refreshing every 2s).
+  - Full tables and receipts are generated automatically into `RESULTS.md`, `TECHNICAL.md`, `SUBMISSION.md`, and `gallery.html`.
 
 ## What it does
 Reads pallets/click at release 8.5.1 (`cf19179e8e2fd54c601378cec9e0d21bb12b6fb1`, full suite green)

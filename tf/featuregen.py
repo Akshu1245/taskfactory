@@ -34,9 +34,9 @@ import subprocess
 import tomllib
 from pathlib import Path
 
-from . import gates, harbor_export
+from . import dashboard, gates, harbor_export
 from .calibrate import agent_diff, sealed_workspace, touched_tests
-from .router import NoProvider, ProviderDown, Router
+from .router import NoProvider, ProviderDown, QuotaExceeded, Router
 
 PROMPTS = Path(__file__).resolve().parent.parent / "prompts"
 PYTEST = ["-m", "pytest", "-q", "-p", "no:cacheprovider", "--continue-on-collection-errors"]
@@ -399,7 +399,9 @@ def run(a) -> int:
         fr = subprocess.run(["git", "fetch", "-q", remote, branch], cwd=repo, capture_output=True, text=True)
         if fr.returncode:
             print(f"warning: git fetch {remote} {branch} failed; novelty uses the last fetch: {fr.stderr.strip()[:200]}")
-    _run_info(out, repo, cfg, rt, a)
+    tester, reviewer, adversary = auto_roles(rt, a.ideator, a.implementer, a.tester, a.reviewer, a.adversary)
+    _run_info(out, repo, cfg, rt, a, tester=tester, reviewer=reviewer, adversary=adversary)
+    dashboard.emit(out, "ideate", detail=f"provider={a.ideator} ideas={a.ideas}")
     ideas_f = out / "ideas.json"
     if ideas_f.exists():
         ideas = json.loads(ideas_f.read_text())
@@ -408,13 +410,11 @@ def run(a) -> int:
         if not ideas:   # never persist an empty list: a re-run must ideate again
             raise SystemExit(f"ideation by {a.ideator} produced no valid ideas; re-run to try again")
         ideas_f.write_text(json.dumps(ideas, indent=1))
-    tester = pick_tester(rt, a.implementer, a.tester)
-    for role, name in (("tester", tester), ("reviewer", a.reviewer), ("adversary", a.adversary)):
+    for role, name in (("tester", tester), ("reviewer", reviewer), ("adversary", adversary)):
         v = rt.providers[name].vendor if name in rt.providers else ""
         if v.endswith("-default") or (name in rt.providers and v == rt.providers[a.implementer].vendor):
             print(f"WARNING: {role} '{name}' (vendor {v}) is not proven to be a different vendor from the "
                   f"implementer; set vendor in config/providers.toml to the model's real company.")
-    tester, reviewer, adversary = auto_roles(rt, a.ideator, a.implementer, a.tester, a.reviewer, a.adversary)
 
     rows, accepted = [], []
     rows_f = out / "candidates.csv"
@@ -431,77 +431,92 @@ def run(a) -> int:
                "adversarial": "", "adversaries_attempted": 0, "flaky": "", "status": "rejected", "reason": "", "new_names": "", "f2p": 0,
                "mutants": "", "dropped_tests": 0, "repaired": False}
         rows.append(row)
-        ok, why, names = novelty(idea, repo, cfg)
-        row["new_names"] = " ".join(names)
-        if not ok:
-            row["reason"] = why; _save(rows_f, rows); continue
-        if a.reviewer != "none":
-            rv = review_spec(rt, reviewer, repo, cfg, idea)
-            row["review"] = rv["verdict"]
-            (cand / "review.json").parent.mkdir(parents=True, exist_ok=True)
-            (cand / "review.json").write_text(json.dumps(rv, indent=1))
-            if rv["verdict"] == "reject":
-                row["reason"] = "spec review: " + "; ".join(rv.get("problems", []))[:200]; _save(rows_f, rows); continue
-            r2 = rv.get("revised") or {}
-            if rv["verdict"] == "revise" and {"title", "summary", "public_api", "rules"} <= set(r2):
-                idea.update({k: r2[k] for k in ("title", "summary", "public_api", "rules")})
-                ok, why, names = novelty(idea, repo, cfg)   # re-check: a revision must stay new
-                row["new_names"] = " ".join(names)
-                if not ok:
-                    row["reason"] = "after review: " + why; _save(rows_f, rows); continue
-        ref, _ = implement(rt, a.implementer, repo, cfg, idea, a.python)
-        if not ref.strip():
-            row["reason"] = "implementer produced no change"; _save(rows_f, rows); continue
-        if touched_tests(ref):
-            row["reason"] = f"implementer edited tests: {touched_tests(ref)}"; _save(rows_f, rows); continue
-        ok, why, inames = impl_novelty(ref, repo, cfg)   # the diff must be new, not just the spec
-        row["new_names"] = " ".join(sorted(set(names) | set(inames)))
-        if not ok:
-            row["reason"] = "reference diff: " + why; _save(rows_f, rows); continue
-        body, rel = write_tests(rt, tester, repo, cfg, idea)
-        if not body:
-            row["reason"] = f"tester did not write {rel}"; _save(rows_f, rows); continue
         try:
-            ast.parse(body)
-        except SyntaxError as e:
-            row["reason"] = f"test file does not parse: {e}"; _save(rows_f, rows); continue
-
-        rep, body, ref = _validate_with_repair(rt, a, cfg, repo, idea, ref, body, rel, row)
-        _store(cand, idea, ref, body, rel)
-        if row["repaired"]:   # the repair round can add names; re-check the final diff
-            ok, why, inames = impl_novelty(ref, repo, cfg)
-            row["new_names"] = " ".join(sorted(set(row["new_names"].split()) | set(inames)))
+            dashboard.emit(out, "novelty", idea["id"], f"category={row['category']}")
+            ok, why, names = novelty(idea, repo, cfg)
+            row["new_names"] = " ".join(names)
             if not ok:
-                row["reason"] = "after repair: " + why; _save(rows_f, rows); continue
-        bad = [g for g, v in rep["gates"].items() if v is False]
-        if not bad and a.adversaries > 0:
-            wrong = adversaries(rt, adversary, repo, idea, a.adversaries)
-            row["adversaries_attempted"] = a.adversaries
-            for i, w in enumerate(wrong):
-                (cand / "wrong").mkdir(parents=True, exist_ok=True)
-                (cand / "wrong" / f"{adversary}-{i}.diff").write_text(w)
-            rep = g7(repo, cfg, a.python, rep, rel, body, wrong, a.max_adversarial_pass)
-            bad = [g for g, v in rep["gates"].items() if v is False]
-            if len(wrong) < min(a.min_adversary_patches, a.adversaries):
-                # G7 was requested but not demonstrated (CLI down, no valid wrong patch): never ship it
-                bad.append(f"G7_not_demonstrated ({len(wrong)} of {a.adversaries} adversaries produced a patch)")
-        at = row.get("adversaries_attempted") or 0
-        tr, ps = rep["adversarial"]["tried"], len(rep["adversarial"]["passed_hidden_tests"])
-        row["adversarial"] = (f"{tr - ps}/{tr} caught ({at} attempted" + (", low confidence" if tr < 3 else "") + ")"
-                              if tr else (f"not run (0 of {at} produced a patch)" if at else "not run"))
-        row["flaky"] = len(rep.get("flaky", []))
-        f2p_new = [t for t in rep["fail_to_pass"] if _in_file(t, rel)]
-        row.update(f2p=len(f2p_new), mutants=f'{rep["mutation"]["killed"]}/{rep["mutation"]["generated"]}')
-        if bad:
-            row["reason"] = "failed " + ",".join(bad)
-        elif len(f2p_new) < a.min_f2p:
-            row["reason"] = f"only {len(f2p_new)} feature tests fail-to-pass (< {a.min_f2p})"
-        else:
-            row["status"] = "accepted"; accepted.append(idea)
-            (cand / "report.json").write_text(json.dumps({**rep, "feature_test_file": rel,
-                                                         "fail_to_pass": f2p_new}, indent=1))
-        _save(rows_f, rows)
+                row["reason"] = why; _save(rows_f, rows); dashboard.emit(out, "rejected", idea["id"], why); continue
+            if a.reviewer != "none":
+                dashboard.emit(out, "spec_review", idea["id"], f"reviewer={reviewer}")
+                rv = review_spec(rt, reviewer, repo, cfg, idea)
+                row["review"] = rv["verdict"]
+                (cand / "review.json").parent.mkdir(parents=True, exist_ok=True)
+                (cand / "review.json").write_text(json.dumps(rv, indent=1))
+                if rv["verdict"] == "reject":
+                    row["reason"] = "spec review: " + "; ".join(rv.get("problems", []))[:200]; _save(rows_f, rows); dashboard.emit(out, "rejected", idea["id"], row["reason"]); continue
+                r2 = rv.get("revised") or {}
+                if rv["verdict"] == "revise" and {"title", "summary", "public_api", "rules"} <= set(r2):
+                    idea.update({k: r2[k] for k in ("title", "summary", "public_api", "rules")})
+                    ok, why, names = novelty(idea, repo, cfg)   # re-check: a revision must stay new
+                    row["new_names"] = " ".join(names)
+                    if not ok:
+                        row["reason"] = "after review: " + why; _save(rows_f, rows); dashboard.emit(out, "rejected", idea["id"], row["reason"]); continue
+            dashboard.emit(out, "implement", idea["id"], f"implementer={a.implementer}")
+            ref, _ = implement(rt, a.implementer, repo, cfg, idea, a.python)
+            if not ref.strip():
+                row["reason"] = "implementer produced no change"; _save(rows_f, rows); dashboard.emit(out, "rejected", idea["id"], row["reason"]); continue
+            if touched_tests(ref):
+                row["reason"] = f"implementer edited tests: {touched_tests(ref)}"; _save(rows_f, rows); dashboard.emit(out, "rejected", idea["id"], row["reason"]); continue
+            ok, why, inames = impl_novelty(ref, repo, cfg)   # the diff must be new, not just the spec
+            row["new_names"] = " ".join(sorted(set(names) | set(inames)))
+            if not ok:
+                row["reason"] = "reference diff: " + why; _save(rows_f, rows); dashboard.emit(out, "rejected", idea["id"], row["reason"]); continue
+            dashboard.emit(out, "write_tests", idea["id"], f"tester={tester}")
+            body, rel = write_tests(rt, tester, repo, cfg, idea)
+            if not body:
+                row["reason"] = f"tester did not write {rel}"; _save(rows_f, rows); dashboard.emit(out, "rejected", idea["id"], row["reason"]); continue
+            try:
+                ast.parse(body)
+            except SyntaxError as e:
+                row["reason"] = f"test file does not parse: {e}"; _save(rows_f, rows); dashboard.emit(out, "rejected", idea["id"], row["reason"]); continue
 
+            dashboard.emit(out, "validate_gates", idea["id"], "G1-G6 + repair")
+            rep, body, ref = _validate_with_repair(rt, a, cfg, repo, idea, ref, body, rel, row)
+            _store(cand, idea, ref, body, rel)
+            if row["repaired"]:   # the repair round can add names; re-check the final diff
+                ok, why, inames = impl_novelty(ref, repo, cfg)
+                row["new_names"] = " ".join(sorted(set(row["new_names"].split()) | set(inames)))
+                if not ok:
+                    row["reason"] = "after repair: " + why; _save(rows_f, rows); dashboard.emit(out, "rejected", idea["id"], row["reason"]); continue
+            bad = [g for g, v in rep["gates"].items() if v is False]
+            if not bad and a.adversaries > 0:
+                dashboard.emit(out, "adversaries", idea["id"], f"adversary={adversary} n={a.adversaries}")
+                wrong = adversaries(rt, adversary, repo, idea, a.adversaries)
+                row["adversaries_attempted"] = a.adversaries
+                for i, w in enumerate(wrong):
+                    (cand / "wrong").mkdir(parents=True, exist_ok=True)
+                    (cand / "wrong" / f"{adversary}-{i}.diff").write_text(w)
+                rep = g7(repo, cfg, a.python, rep, rel, body, wrong, a.max_adversarial_pass)
+                bad = [g for g, v in rep["gates"].items() if v is False]
+                if len(wrong) < min(a.min_adversary_patches, a.adversaries):
+                    # G7 was requested but not demonstrated (CLI down, no valid wrong patch): never ship it
+                    bad.append(f"G7_not_demonstrated ({len(wrong)} of {a.adversaries} adversaries produced a patch)")
+            at = row.get("adversaries_attempted") or 0
+            tr, ps = rep["adversarial"]["tried"], len(rep["adversarial"]["passed_hidden_tests"])
+            row["adversarial"] = (f"{tr - ps}/{tr} caught ({at} attempted" + (", low confidence" if tr < 3 else "") + ")"
+                                  if tr else (f"not run (0 of {at} produced a patch)" if at else "not run"))
+            row["flaky"] = len(rep.get("flaky", []))
+            f2p_new = [t for t in rep["fail_to_pass"] if _in_file(t, rel)]
+            row.update(f2p=len(f2p_new), mutants=f'{rep["mutation"]["killed"]}/{rep["mutation"]["generated"]}')
+            if bad:
+                row["reason"] = "failed " + ",".join(bad)
+            elif len(f2p_new) < a.min_f2p:
+                row["reason"] = f"only {len(f2p_new)} feature tests fail-to-pass (< {a.min_f2p})"
+            else:
+                row["status"] = "accepted"; accepted.append(idea)
+                (cand / "report.json").write_text(json.dumps({**rep, "feature_test_file": rel,
+                                                             "fail_to_pass": f2p_new}, indent=1))
+            _save(rows_f, rows)
+            dashboard.emit(out, "candidate_done", idea["id"], f"status={row['status']} f2p={row['f2p']} mutants={row['mutants']}")
+        except QuotaExceeded as e:
+            rows.pop()
+            if len(accepted) >= a.want:
+                print(f"WARNING: {e}; already have {len(accepted)} accepted tasks, proceeding to export")
+                break
+            raise
+
+    dashboard.emit(out, "select_export", detail=f"accepted={len(accepted)} want={a.want}")
     chosen = select(accepted, cfg, a.want, out, {r["id"] for r in rows if str(r.get("repaired")) == "True"})
     (out / "selected.json").write_text(json.dumps([i["id"] for i in chosen], indent=1))
     for idea in chosen:
@@ -522,6 +537,7 @@ def run(a) -> int:
                             ("pass" if rep["gates"]["G7_adversarial"] else "fail"),
                       "adversarial_tried": rep.get("adversarial", {}).get("tried", 0),
                       "adversarial_passed_hidden_tests": len(rep.get("adversarial", {}).get("passed_hidden_tests", []))})
+    dashboard.emit(out, "finished", detail=f"ideas={len(ideas)} accepted={len(accepted)} selected={len(chosen)}")
     print(f"ideas={len(ideas)} accepted={len(accepted)} selected={len(chosen)} -> {out/'tasks'}")
     return 0 if len(chosen) >= a.want else 3
 
@@ -575,19 +591,24 @@ def _cli_version(cmd0: str) -> str:
         return "unknown"
 
 
-def _run_info(out: Path, repo: Path, cfg: dict, rt: Router, a) -> None:
+def _run_info(out: Path, repo: Path, cfg: dict, rt: Router, a,
+              tester: str | None = None, reviewer: str | None = None, adversary: str | None = None) -> None:
     """Recorded once per run: makes the novelty claim and the model declaration reproducible."""
     import datetime, platform
     ref = cfg.get("upstream_ref")
     up = subprocess.run(["git", "rev-parse", ref], cwd=repo, capture_output=True, text=True).stdout.strip() if ref else ""
-    roles = {"ideator": a.ideator, "implementer": a.implementer, "tester": a.tester or "auto",
-             "reviewer": a.reviewer}
+    roles = {"ideator": a.ideator, "implementer": a.implementer,
+             "tester": tester or a.tester or "auto",
+             "reviewer": reviewer or a.reviewer,
+             "adversary": adversary or getattr(a, "adversary", None) or "auto"}
     used = {r: p for r, p in roles.items() if p in rt.providers}
     info = {"started_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
             "repo": cfg["url"], "base_commit": cfg["base_commit"], "upstream_ref": ref, "upstream_hash": up,
             "python": platform.python_version(), "harbor": _cli_version("harbor"),
             "roles": roles, "cli_versions": {p: _cli_version(rt.providers[p].cmd[0]) for p in set(used.values())
                                              if rt.providers[p].kind == "agent_cli"},
+            "provider_cmds": {p: [x for x in rt.providers[p].cmd if x != "{prompt}"] for p in set(used.values())
+                              if rt.providers[p].kind == "agent_cli"},
             "vendors": {p: rt.providers[p].vendor for p in set(used.values())},
             "receipt_key_fingerprint": __import__("tf.router", fromlist=["x"]).key_fingerprint(rt.secret),
             "receipt_key_source": "env TF_RECEIPT_KEY" if os.environ.get("TF_RECEIPT_KEY") else "per-machine key file"}

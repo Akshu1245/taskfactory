@@ -201,7 +201,22 @@ def main(argv=None, steps=None) -> int:
 
 
 def _main(a, st, py, me) -> int:
+    from . import dashboard
     work = Path(a.workdir).resolve(); out = work / "out"
+    dash = dashboard.start_background(out)
+    try:
+        return _main_body(a, st, py, me, work, out, dash)
+    finally:
+        if dash:
+            dash[0].shutdown()
+            dash[0].server_close()
+
+
+def _main_body(a, st, py, me, work: Path, out: Path, dash) -> int:
+    from . import dashboard
+    if dash:
+        say(f"live dashboard: http://127.0.0.1:{dash[1]} (auto-refreshes every 2s)")
+    dashboard.emit(out, "prepare", detail=f"workdir={work}")
     sha = tomllib.loads(CFG.read_text())["base_commit"]
     vpy = st["prepare"](work, sha, a.skip_setup)
 

@@ -24,12 +24,39 @@ HARBOR = os.environ.get("HARBOR_BIN", "harbor")
 MIN_RETAINED = float(os.environ.get("TF_MIN_REGRESSION_RETAINED", "0.98"))   # else the task is rejected
 
 
-def run(task: Path, agent: str, out_root: Path) -> dict:
+def run(task: Path, agent: str, out_root: Path, timeout: int = 3600) -> dict:
+    import threading
     out = out_root / agent
     cmd = [HARBOR, "run", "-p", str(task), "-a", agent, "-k", "1", "-o", str(out), "--no-delete", "-y"]
-    print(f"[harbor] {task.name}: agent={agent} (Docker build + full test suite; can take several minutes)",
+    print(f"[harbor] {task.name}: agent={agent} (Docker build + full test suite; streaming output)",
           flush=True)
-    cp = subprocess.run(cmd, capture_output=True, text=True, timeout=3600)
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         text=True, encoding="utf-8", errors="replace")
+    tail: list[str] = []
+
+    def _drain():
+        assert p.stdout is not None
+        for line in p.stdout:
+            sys.stdout.write(line)
+            sys.stdout.flush()
+            tail.append(line)
+            if len(tail) > 80:
+                tail.pop(0)
+
+    t = threading.Thread(target=_drain, daemon=True)
+    t.start()
+    try:
+        rc = p.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        if p.stdout:
+            try:
+                p.stdout.close()
+            except OSError:
+                pass
+        p.wait()
+        rc = 124
+    t.join(timeout=2)
     rewards = list(out.rglob("verifier/reward.txt"))
     junits = list(out.rglob("verifier/junit.xml"))
     details = list(out.rglob("verifier/details.json"))
@@ -41,11 +68,11 @@ def run(task: Path, agent: str, out_root: Path) -> dict:
             info = None
         if info:
             exc.append(info.get("exception_type"))
-    return {"agent": agent, "exit": cp.returncode,
+    return {"agent": agent, "exit": rc,
             "reward": float(rewards[0].read_text()) if rewards and rewards[0].read_text().strip() else None,
             "junit": str(junits[0]) if junits else None,
             "details": json.loads(details[0].read_text()) if details else None, "exceptions": exc,
-            "log_tail": (cp.stdout + cp.stderr)[-1500:]}
+            "log_tail": "".join(tail)[-1500:]}
 
 
 def junit_status(path: str) -> dict[str, bool]:

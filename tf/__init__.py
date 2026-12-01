@@ -10,7 +10,7 @@ if sys.version_info < (3, 11):  # tomllib (stdlib) is required by tf.router
 _GIT_FORCE = {
     "color.ui": "false", "color.diff": "false", "diff.noprefix": "false",
     "diff.mnemonicPrefix": "false", "diff.relative": "false",
-    "commit.gpgsign": "false", "core.quotePath": "true", "core.autocrlf": "false",
+    "commit.gpgsign": "false", "core.quotePath": "true", "core.autocrlf": "false", "core.eol": "lf",
     "advice.detachedHead": "false", "init.defaultBranch": "main",
 }
 os.environ["GIT_CONFIG_COUNT"] = str(len(_GIT_FORCE))

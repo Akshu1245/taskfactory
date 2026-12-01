@@ -1,5 +1,9 @@
 .venv-test/
+.venv-harbor/
 .run/
+.run-smoke/
+.run-smoke2/
+.testlogs/
 out/
 *.key
 __pycache__/

@@ -7,11 +7,11 @@
 # status: docs = flags taken from the vendor's current docs; verify = run `<cli> --help` once.
 # Exit codes are never trusted as success: every result is judged by executed tests.
 
-[claude]            # Claude Code on a Claude plan. status: docs
-vendor = "anthropic"
+[claude]            # Claude Code on a Claude plan. Verified 2026-12-01 with Claude Code 2.1.333:
+vendor = "anthropic" # --model opus resolves to claude-opus-5-5 (strongest coding model on account).
 kind = "agent_cli"
-cmd = ["claude", "-p", "{prompt}", "--permission-mode", "acceptEdits", "--allowedTools", "Bash,Read,Edit,Write,Glob,Grep"]
-max_calls_per_run = 60
+cmd = ["claude", "-p", "{prompt}", "--model", "opus", "--permission-mode", "acceptEdits", "--allowedTools", "Bash,Read,Edit,Write,Glob,Grep"]
+max_calls_per_run = 100
 
 [codex]             # Codex CLI, "Sign in with ChatGPT". status: docs (--full-auto was removed; codex-cli 0.169.0
 vendor = "openai"   # rejects it, per the Windows test report; --sandbox workspace-write is the documented replacement)
@@ -22,13 +22,12 @@ kind = "agent_cli"
 cmd = ["codex", "exec", "-m", "gpt-6-luna", "--sandbox", "workspace-write", "--skip-git-repo-check", "{prompt}"]
 max_calls_per_run = 60
 
-[agy]               # Google Antigravity CLI (replaced Gemini CLI for individual accounts). status: docs
-vendor = "google"   # pin a Gemini model: Antigravity can also run Claude models
+[agy]               # Google Antigravity CLI. Verified 2026-12-01 with agy 1.5.21:
+vendor = "google"   # pinned to gemini-4-hydrogen-high (Gemini) for G6/G7 test quality; use medium if high times out.
 kind = "agent_cli"
-cmd = ["agy", "-p", "{prompt}", "--dangerously-skip-permissions", "--print-timeout", "25m"]
+cmd = ["agy", "-p", "{prompt}", "--model", "gemini-4-hydrogen-high", "--dangerously-skip-permissions", "--print-timeout", "25m"]
 timeout_sec = 1560  # known headless hang reports: the router kills the whole process group
-max_calls_per_run = 40
-notes = "add [\"--model\", \"<gemini slug from `agy models`>\"] to cmd"
+max_calls_per_run = 100
 
 [grok]              # Grok Build on SuperGrok / X Premium+. status: verify
 vendor = "xai"

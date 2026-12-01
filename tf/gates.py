@@ -188,6 +188,30 @@ def _line_mutations(src: str) -> list[str]:
     return out
 
 
+def _multiline_string_lines(source: str) -> set[int]:
+    """1-based numbers of every line covered by a string that spans more than one line (docstrings,
+    any triple-quoted text, multi-line f-strings). Prose is never mutated; a per-line check cannot
+    see that the inner lines of such a string are string content."""
+    import io
+    import tokenize
+    fs_start = getattr(tokenize, "FSTRING_START", -1); fs_end = getattr(tokenize, "FSTRING_END", -2)
+    out: set[int] = set()
+    starts: list[int] = []
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(source).readline):
+            if tok.type == tokenize.STRING and tok.end[0] > tok.start[0]:
+                out.update(range(tok.start[0], tok.end[0] + 1))
+            elif tok.type == fs_start:
+                starts.append(tok.start[0])
+            elif tok.type == fs_end and starts:
+                first = starts.pop()
+                if tok.end[0] > first:
+                    out.update(range(first, tok.end[0] + 1))
+    except (tokenize.TokenError, IndentationError, SyntaxError):
+        pass
+    return out
+
+
 def mutants(broken: Path, ref_patch: str, limit: int = 16) -> list[str]:
     """Patches (vs base) = reference with exactly one small defect on an added line:
     a flipped operator/boolean, an off-by-one integer, or an altered string literal."""
@@ -201,7 +225,8 @@ def mutants(broken: Path, ref_patch: str, limit: int = 16) -> list[str]:
             if f.suffix != ".py":
                 continue
             original = f.read_bytes().decode("utf-8").splitlines(keepends=True)   # keep line endings
-            for n in sorted(lines):
+            prose = _multiline_string_lines("".join(original))
+            for n in sorted(lines - prose):
                 src = original[n - 1]
                 for mutated in _line_mutations(src):
                     if mutated == src:

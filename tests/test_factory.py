@@ -570,6 +570,47 @@ def test_patches_and_mutants_keep_exact_line_endings(tmp_path):
     assert all(sum(l.startswith("+") and not l.startswith("+++") for l in m.splitlines()) <= 6 for m in ms)
 
 
+_DOC_REF = (b'def a(x):\n    return x > 1\n\n\ndef b(y):\n    """Clamp y.\n\n'
+            b'    Values < 1024 are kept and 1024 or more become 1024.\n    Returns True when y < 0.\n    """\n'
+            b'    if y < 1024:\n        return y + 1\n    return 1024\n')
+
+
+def _docstring_repo(tmp_path):
+    repo = tmp_path / "d"
+    (repo / "src" / "pkg").mkdir(parents=True)
+    (repo / "src" / "pkg" / "m.py").write_bytes(b"def a(x):\n    return x > 1\n")
+    for c in (["git", "init", "-q"], ["git", "add", "-A"],
+              ["git", "-c", "user.email=t@l", "-c", "user.name=t", "commit", "-qm", "b"]):
+        subprocess.run(c, cwd=repo, check=True, capture_output=True)
+    ws = gates.fresh_copy(repo)
+    (ws / "src" / "pkg" / "m.py").write_bytes(_DOC_REF)
+    subprocess.run(["git", "add", "-A"], cwd=ws, check=True)
+    diff = gates.sh(["git", "diff", "--cached"], ws).stdout
+    gates.rmtree_force(ws.parent)
+    return repo, diff
+
+
+def _mutated_lines(ms, diff):
+    ref_added = {l for l in diff.splitlines() if l.startswith("+")}
+    return [l for m in ms for l in m.splitlines() if l.startswith("+") and not l.startswith("+++") and l not in ref_added]
+
+
+def test_mutants_skip_the_inner_lines_of_a_multiline_docstring(tmp_path):
+    """Smoke run 2: 9 of 16 G6 mutants only changed docstring prose ("1024-based" -> "1025-based"),
+    which no test can catch. Prose is never mutated, also inside a multi-line docstring."""
+    repo, diff = _docstring_repo(tmp_path)
+    changed = _mutated_lines(gates.mutants(repo, diff), diff)
+    assert not [l for l in changed if "Values" in l or "Returns" in l or "Clamp" in l]
+
+
+def test_mutants_still_reach_code_lines_next_to_a_docstring(tmp_path):
+    repo, diff = _docstring_repo(tmp_path)
+    changed = _mutated_lines(gates.mutants(repo, diff), diff)
+    assert any(l.strip() in ("+    if y <= 1024:", "+    if y < 1025:") for l in changed)
+    assert any(l.strip() in ("+        return y - 1", "+        return y + 2") for l in changed)
+    assert gates._multiline_string_lines(_DOC_REF.decode()) == {6, 7, 8, 9, 10}
+
+
 def test_exported_task_files_are_lf_only(tmp_path):
     """Task files run in Linux containers: a CRLF test.sh / solve.sh breaks bash, a CRLF patch.diff
     breaks `git apply`. Export must write LF on every OS."""

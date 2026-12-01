@@ -466,3 +466,79 @@ def test_auto_roles_use_the_named_tester_not_the_first_cli_on_path(monkeypatch, 
     assert featuregen.auto_roles(rt, "claude", "claude", None, "auto", None) == ("codex", "codex", "codex")
     # a named tester from the implementer's vendor is never reused for the cross-vendor roles
     assert featuregen.auto_roles(rt, "claude", "claude", "claude", "auto", None)[1:] == ("codex", "codex")
+
+
+def test_run_info_records_provider_cmds_and_pinned_models(tmp_path):
+    import tomllib
+    from types import SimpleNamespace
+    from tf.router import Router
+    repo = tmp_path / "r"; repo.mkdir()
+    git(repo, "init", "-q")
+    (repo / "a.txt").write_text("x")
+    git(repo, "add", "-A"); git(repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "b")
+    out = tmp_path / "out"; out.mkdir()
+    rt = Router(receipts=out / "r.jsonl", secret=b"k")
+    cfg = {"url": "https://example.invalid/r.git", "base_commit": "0" * 40}
+    a = SimpleNamespace(ideator="claude", implementer="claude", tester="agy", reviewer="agy")
+    featuregen._run_info(out, repo, cfg, rt, a)
+    info = json.loads((out / "run_info.json").read_text())[-1]
+    assert "provider_cmds" in info and "claude" in info["provider_cmds"] and "agy" in info["provider_cmds"]
+    assert "{prompt}" not in info["provider_cmds"]["claude"]
+    assert "--model" in info["provider_cmds"]["agy"] and "gemini-4-hydrogen-high" in info["provider_cmds"]["agy"]
+    prov = tomllib.loads((Path(__file__).resolve().parents[1] / "config/providers.toml").read_text())
+    assert "--model" in prov["agy"]["cmd"] and "gemini-4-hydrogen-high" in prov["agy"]["cmd"]
+    assert "--model" in prov["claude"]["cmd"] and "opus" in prov["claude"]["cmd"]
+
+
+def test_git_force_ignores_system_autocrlf(tmp_path, monkeypatch):
+    from tf import gates
+    from tf.calibrate import agent_diff, sealed_workspace
+    syscfg = tmp_path / "gitconfig"
+    syscfg.write_text("[core]\n\tautocrlf = true\n")
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", str(syscfg))
+    repo = tmp_path / "r"; (repo / "src" / "click").mkdir(parents=True)
+    (repo / "src" / "click" / "a.py").write_bytes(b"def f():\n    return 1\n")
+    git(repo, "init", "-q"); git(repo, "add", "-A")
+    git(repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "base")
+    ws = sealed_workspace(repo, "task")
+    try:
+        raw = (ws / "src" / "click" / "a.py").read_bytes()
+        assert b"\r" not in raw
+        (ws / "src" / "click" / "a.py").write_bytes(b"def f():\n    return 2\n")
+        d = agent_diff(ws)
+        assert d.count("\n-    return 1\n+    return 2") == 1
+        assert "\r" not in d
+    finally:
+        gates.rmtree_force(ws.parent)
+
+
+def test_dashboard_emits_and_serves_live_state(tmp_path):
+    import urllib.request
+    from tf import dashboard
+    out = tmp_path / "out"; out.mkdir()
+    dashboard.emit(out, "implement", "feat-1", "implementer=claude")
+    (out / "events.jsonl").write_text((out / "events.jsonl").read_text() + "{partial_corrupt\n")
+    (out / "candidates.csv").write_text("id,category,status,review,f2p,mutants,adversarial,repaired,reason\n"
+                                        "feat-1,option-rules,accepted,accept,4,6/7,4/4 caught,False,\n")
+    srv, port = dashboard.start_background(out, port=18765)
+    try:
+        html = urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5).read().decode()
+        assert "TaskFactory Live Monitor" in html and "setInterval(tick,2000)" in html
+        state = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/api/state", timeout=5).read().decode())
+        assert state["live"]["stage"] == "implement" and state["live"]["candidate"] == "feat-1"
+        assert len(state["candidates"]) == 1 and len(state["events"]) == 1
+    finally:
+        srv.shutdown(); srv.server_close()
+
+
+def test_harbor_run_streaming_enforces_timeout(tmp_path, monkeypatch):
+    from tf import harbor_run
+    t = tmp_path / "t1"; t.mkdir()
+    monkeypatch.setattr(harbor_run, "HARBOR", sys.executable)
+    # Use a python command that prints a line and sleeps without closing stdout
+    orig_popen = harbor_run.subprocess.Popen
+    def fake_popen(cmd, **kw):
+        return orig_popen([sys.executable, "-c", "import time,sys; print('hi', flush=True); time.sleep(30)"], **kw)
+    monkeypatch.setattr(harbor_run.subprocess, "Popen", fake_popen)
+    res = harbor_run.run(t, "nop", tmp_path / "out", timeout=1)
+    assert res["exit"] == 124 and "hi" in res["log_tail"]

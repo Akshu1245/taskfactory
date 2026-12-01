@@ -91,6 +91,8 @@ You need Python 3.11+ (`py -3`), Git for Windows, Docker Desktop and Harbor 0.25
     powershell -ExecutionPolicy Bypass -File scripts\test.ps1
     powershell -ExecutionPolicy Bypass -File scripts\run_factory.ps1 --workdir .run --implementer claude --tester codex
 
+On Windows always start through `scripts\run_factory.ps1` or `tf.run_factory` (they set `PYTHONUTF8=1`); calling `tf` modules directly needs `$env:PYTHONUTF8=1`.
+
 How the code handles native Windows:
 - Hung agents are killed with `taskkill /T /F`.
 - Read-only git objects are deleted correctly.
