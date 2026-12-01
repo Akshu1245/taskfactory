@@ -16,7 +16,10 @@ max_calls_per_run = 60
 [codex]             # Codex CLI, "Sign in with ChatGPT". status: docs (--full-auto was removed; codex-cli 0.169.0
 vendor = "openai"   # rejects it, per the Windows test report; --sandbox workspace-write is the documented replacement)
 kind = "agent_cli"
-cmd = ["codex", "exec", "--sandbox", "workspace-write", "--skip-git-repo-check", "{prompt}"]
+# -m: the user's default model was refused on a ChatGPT account ("not supported when using Codex
+# with a ChatGPT account"). gpt-6-luna = first listed slug of `codex debug models`; answered READY
+# with codex-cli 0.169.0 on 2026-12-01 (Windows 11 native).
+cmd = ["codex", "exec", "-m", "gpt-6-luna", "--sandbox", "workspace-write", "--skip-git-repo-check", "{prompt}"]
 max_calls_per_run = 60
 
 [agy]               # Google Antigravity CLI (replaced Gemini CLI for individual accounts). status: docs

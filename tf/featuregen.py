@@ -358,6 +358,22 @@ def pick_tester(rt: Router, implementer: str, wanted: str | None) -> str:
         return implementer  # single-vendor fallback, recorded in the candidate row
 
 
+def auto_roles(rt: Router, ideator: str, implementer: str, tester: str | None, reviewer: str | None,
+               adversary: str | None) -> tuple[str, str, str]:
+    """Resolve (tester, reviewer, adversary). An auto role prefers the tester the user named (it was
+    probed READY by run_factory) when it is another vendor than the author it checks; otherwise the
+    first other-vendor CLI on PATH, as before. Explicit choices are always kept."""
+    t = pick_tester(rt, implementer, tester)
+
+    def other(author: str) -> str:
+        if tester and tester in rt.providers and author in rt.providers \
+                and rt.providers[tester].vendor != rt.providers[author].vendor:
+            return tester
+        return pick_tester(rt, author, None)
+    rv = reviewer if reviewer not in (None, "auto") else other(ideator)
+    return t, rv, adversary or other(implementer)
+
+
 def run(a) -> int:
     cfg = load_cfg(Path(a.repo))
     repo = Path(a.checkout).resolve()
@@ -398,8 +414,7 @@ def run(a) -> int:
         if v.endswith("-default") or (name in rt.providers and v == rt.providers[a.implementer].vendor):
             print(f"WARNING: {role} '{name}' (vendor {v}) is not proven to be a different vendor from the "
                   f"implementer; set vendor in config/providers.toml to the model's real company.")
-    reviewer = a.reviewer if a.reviewer not in (None, "auto") else pick_tester(rt, a.ideator, None)
-    adversary = a.adversary or pick_tester(rt, a.implementer, None)
+    tester, reviewer, adversary = auto_roles(rt, a.ideator, a.implementer, a.tester, a.reviewer, a.adversary)
 
     rows, accepted = [], []
     rows_f = out / "candidates.csv"

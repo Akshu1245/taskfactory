@@ -449,3 +449,20 @@ def test_default_vendor_never_counts_as_cross_vendor(tmp_path, monkeypatch):
     with pytest.raises(NoProvider):
         rt.pick("agent_cli", exclude_vendors={"anthropic"})
     assert rt.pick("agent_cli").name == "oc"          # still usable when no cross-vendor rule applies
+
+
+def test_auto_roles_use_the_named_tester_not_the_first_cli_on_path(monkeypatch, tmp_path):
+    """Windows run: codex was on PATH (first other-vendor line in providers.toml) but could not
+    read its workspace, while the user had named --tester agy. The auto reviewer and adversary
+    must use the named, probed tester when it is a different vendor."""
+    from tf.router import Provider, Router
+    monkeypatch.setattr(Provider, "available", lambda self: self.name in ("claude", "codex", "agy"))
+    rt = Router(receipts=tmp_path / "r.jsonl", secret=b"k")
+    assert featuregen.auto_roles(rt, ideator="claude", implementer="claude", tester="agy",
+                                 reviewer="auto", adversary=None) == ("agy", "agy", "agy")
+    # explicit choices are kept
+    assert featuregen.auto_roles(rt, "claude", "claude", "agy", "codex", "codex") == ("agy", "codex", "codex")
+    # no tester named: unchanged behaviour (first other-vendor CLI in providers.toml)
+    assert featuregen.auto_roles(rt, "claude", "claude", None, "auto", None) == ("codex", "codex", "codex")
+    # a named tester from the implementer's vendor is never reused for the cross-vendor roles
+    assert featuregen.auto_roles(rt, "claude", "claude", "claude", "auto", None)[1:] == ("codex", "codex")
