@@ -175,12 +175,12 @@ def export(out: Path, name: str, *, instruction: str, ref_patch: str, feature_te
                     "ENV PIP_CERT=/usr/local/share/ca-certificates/extra-ca.crt "
                     "GIT_SSL_CAINFO=/usr/local/share/ca-certificates/extra-ca.crt\n")
 
-    (t / "instruction.md").write_text(instruction)
+    (t / "instruction.md").write_text(newline='\n', data=instruction)
 
     meta = {"repo": repo_url, "base_commit": base_commit, "license": license_id, **(metadata or {})}
     meta_toml = "".join(f"{k} = {_toml_str(v) if isinstance(v, str) else json.dumps(v)}\n"
                         for k, v in meta.items())
-    (t / "task.toml").write_text(f'''schema_version = "1.4"
+    (t / "task.toml").write_text(newline='\n', data=f'''schema_version = "1.4"
 artifacts = [{{ source = "/app", exclude = ["__pycache__", "*.pyc", ".pytest_cache"] }}]
 
 [task]
@@ -205,7 +205,7 @@ os = "linux"
 ''')
 
     base = BASE_IMAGE
-    (t / "environment" / "Dockerfile").write_text(
+    (t / "environment" / "Dockerfile").write_text(newline='\n', data=
         f"FROM {base}\n{ca_lines}"
         "RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates "
         "&& rm -rf /var/lib/apt/lists/*\n"
@@ -216,11 +216,11 @@ os = "linux"
         "&& git remote remove origin\n"
         f"WORKDIR /app\nRUN pip install --no-cache-dir -e . {PYTEST_PIN}\n")
 
-    (t / "solution" / "patch.diff").write_text(ref_patch)
-    (t / "solution" / "solve.sh").write_text("#!/bin/bash\nset -euo pipefail\ncd /app\n"
+    (t / "solution" / "patch.diff").write_text(newline='\n', data=ref_patch)
+    (t / "solution" / "solve.sh").write_text(newline='\n', data="#!/bin/bash\nset -euo pipefail\ncd /app\n"
                                              "git apply --whitespace=nowarn /solution/patch.diff\n")
 
-    (t / "tests" / "Dockerfile").write_text(
+    (t / "tests" / "Dockerfile").write_text(newline='\n', data=
         f"FROM {base}\n{ca_lines}" + ("RUN update-ca-certificates\n" if ca_lines else "")
         + "RUN apt-get update && apt-get install -y --no-install-recommends less && rm -rf /var/lib/apt/lists/*\n"
         + "RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin tfrunner\n"
@@ -229,10 +229,10 @@ os = "linux"
     src_dir = (metadata or {}).get("src_dir", "src")
     # everything importable next to the package (src layout: the whole src/ dir) is scanned
     scan_root = str(Path(src_dir).parent) if Path(src_dir).parent.name == "src" else src_dir
-    (t / "tests" / "test.sh").write_text(TEST_SH.format(
+    (t / "tests" / "test.sh").write_text(newline='\n', data=TEST_SH.format(
         name=name, test_dir=test_dir, scan_root=scan_root, config_files=" ".join(CONFIG_FILES),
         tamper_re=TAMPER_RE, config=_pytest_config(repo_dir)))
-    (t / "tests" / "empty_pytest.ini").write_text("[pytest]\n")
+    (t / "tests" / "empty_pytest.ini").write_text(newline='\n', data="[pytest]\n")
     (t / "tests" / "pristine").mkdir(exist_ok=True)
     for f in CONFIG_FILES:
         if (repo_dir / f).exists():
@@ -241,16 +241,16 @@ os = "linux"
     if (repo_dir / scan_root).is_dir():
         shutil.copytree(repo_dir / scan_root, t / "tests" / "pristine_src", dirs_exist_ok=True,
                         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-    (t / "tests" / "grade.py").write_text(GRADE_PY)
-    (t / "tests" / "scan.py").write_text(SCAN_PY)
+    (t / "tests" / "grade.py").write_text(newline='\n', data=GRADE_PY)
+    (t / "tests" / "scan.py").write_text(newline='\n', data=SCAN_PY)
     for rel, body in feature_tests.items():
         p = t / "tests" / "feature" / rel
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(body)
+        p.write_text(body, newline='\n')
     shutil.copytree(repo_dir / test_dir, t / "tests" / "regression", dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-    (t / "tests" / "fail_to_pass.json").write_text(json.dumps(f2p, indent=1))
-    (t / "tests" / "pass_to_pass.json").write_text(json.dumps(p2p, indent=1))
+    (t / "tests" / "fail_to_pass.json").write_text(newline='\n', data=json.dumps(f2p, indent=1))
+    (t / "tests" / "pass_to_pass.json").write_text(newline='\n', data=json.dumps(p2p, indent=1))
     for s in ("solution/solve.sh", "tests/test.sh"):
         (t / s).chmod(0o755)
     return t

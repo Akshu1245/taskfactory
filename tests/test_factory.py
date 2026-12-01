@@ -539,3 +539,48 @@ def test_pipeline_children_write_non_ascii_text(tmp_path, monkeypatch):
     rf.main(["--workdir", str(tmp_path / "w"), "--no-docker"], steps=steps)
     assert seen["rc"] == 0, seen["err"]
     assert seen["utf8"] == "1" and target.read_text(encoding="utf-8") == "rule → arrow, ✓ ok"
+
+
+def _lf_repo(tmp_path):
+    repo = tmp_path / "r"
+    (repo / "src" / "pkg").mkdir(parents=True); (repo / "tests").mkdir()
+    (repo / "src" / "pkg" / "m.py").write_bytes(b"def a(x):\n    return x > 1\n")
+    (repo / "tests" / "test_m.py").write_bytes(b"def test_a():\n    assert True\n")
+    (repo / "pyproject.toml").write_bytes(b"[project]\nname = 'pkg'\n")
+    for c in (["git", "init", "-q"], ["git", "add", "-A"],
+              ["git", "-c", "user.email=t@l", "-c", "user.name=t", "commit", "-qm", "b"]):
+        subprocess.run(c, cwd=repo, check=True, capture_output=True)
+    ws = gates.fresh_copy(repo)
+    (ws / "src" / "pkg" / "m.py").write_bytes(b"def a(x):\n    return x > 1\n\n\ndef b(y):\n    return y + 1\n")
+    subprocess.run(["git", "add", "-A"], cwd=ws, check=True)
+    diff = gates.sh(["git", "diff", "--cached"], ws).stdout
+    gates.rmtree_force(ws.parent)
+    return repo, diff
+
+
+def test_patches_and_mutants_keep_exact_line_endings(tmp_path):
+    """Windows smoke run: text-mode writes turned every LF into CRLF, so `git apply` rejected every
+    reference diff ("reference adds no new public name") and mutants became whole-file diffs."""
+    repo, diff = _lf_repo(tmp_path)
+    ws = gates.fresh_copy(repo)
+    assert gates.apply_patch(ws, diff)                                    # was False on Windows
+    assert (ws / "src/pkg/m.py").read_bytes().endswith(b"    return y + 1\n") and b"\r" not in (ws / "src/pkg/m.py").read_bytes()
+    ms = gates.mutants(repo, diff)
+    assert ms and all("\r" not in m for m in ms)
+    assert all(sum(l.startswith("+") and not l.startswith("+++") for l in m.splitlines()) <= 6 for m in ms)
+
+
+def test_exported_task_files_are_lf_only(tmp_path):
+    """Task files run in Linux containers: a CRLF test.sh / solve.sh breaks bash, a CRLF patch.diff
+    breaks `git apply`. Export must write LF on every OS."""
+    from tf import harbor_export
+    repo, diff = _lf_repo(tmp_path)
+    t = harbor_export.export(tmp_path / "out", "lf", instruction="# Add b\n\nline two\n", ref_patch=diff,
+                             feature_tests={"test_feature_b.py": "def test_b():\n    assert True\n"},
+                             f2p=["tests.test_feature_b::test_b"], p2p=["tests.test_m::test_a"],
+                             repo_dir=repo, repo_url="https://github.com/pallets/click.git",
+                             base_commit="cf19179e8e2fd54c601378cec9e0d21bb12b6fb1", license_id="BSD-3-Clause",
+                             metadata={"src_dir": "src/pkg"})
+    crlf = [p.relative_to(t).as_posix() for p in t.rglob("*") if p.is_file() and b"\r\n" in p.read_bytes()]
+    assert crlf == []
+    assert (t / "solution/patch.diff").read_bytes() == diff.encode("utf-8")

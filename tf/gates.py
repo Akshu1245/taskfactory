@@ -63,11 +63,21 @@ def fresh_copy(src: Path) -> Path:
 def apply_patch(ws: Path, patch: str) -> bool:
     if not patch.strip():
         return True
+    # Exact bytes first: `git diff` output is LF, and so is a normal checkout. On Windows a working
+    # tree can also be CRLF (core.autocrlf=true); only there, retry with CRLF lines, which is what
+    # text-mode writing used to produce. Linux behaviour is unchanged.
+    tries = [patch]
+    if os.name == "nt":
+        tries.append(patch.replace("\r\n", "\n").replace("\n", "\r\n"))
     p = ws / ".tf.patch"
-    p.write_text(patch)
-    r = sh(["git", "apply", "--whitespace=nowarn", str(p)], ws, check=False)
-    p.unlink()
-    return r.returncode == 0
+    try:
+        for data in tries:
+            p.write_bytes(data.encode("utf-8"))
+            if sh(["git", "apply", "--whitespace=nowarn", str(p)], ws, check=False).returncode == 0:
+                return True
+        return False
+    finally:
+        p.unlink(missing_ok=True)
 
 
 def run_tests(ws: Path, test_cmd: list[str]) -> dict[str, bool]:
@@ -190,7 +200,7 @@ def mutants(broken: Path, ref_patch: str, limit: int = 16) -> list[str]:
             f = ws / rel
             if f.suffix != ".py":
                 continue
-            original = f.read_text().splitlines(keepends=True)
+            original = f.read_bytes().decode("utf-8").splitlines(keepends=True)   # keep line endings
             for n in sorted(lines):
                 src = original[n - 1]
                 for mutated in _line_mutations(src):
@@ -201,9 +211,9 @@ def mutants(broken: Path, ref_patch: str, limit: int = 16) -> list[str]:
                         ast.parse("".join(trial))
                     except SyntaxError:
                         continue
-                    f.write_text("".join(trial))
+                    f.write_bytes("".join(trial).encode("utf-8"))
                     found.append(sh(["git", "diff"], ws).stdout)
-                    f.write_text("".join(original))
+                    f.write_bytes("".join(original).encode("utf-8"))
                     if len(found) >= limit:
                         return found
         return found
