@@ -295,9 +295,15 @@ def adversaries(rt: Router, prov: str, repo: Path, idea: dict, n: int) -> list[s
 def g7(repo: Path, cfg: dict, python: str, rep: dict, rel: str, body: str, wrong: list[str],
        max_pass: float) -> dict:
     """Score each wrong patch against the hidden grading set; G7 fails if too many pass."""
+    from concurrent.futures import ThreadPoolExecutor
     grading = rep["fail_to_pass"] + rep["pass_to_pass"]
     tp = add_file_patch(rel, body)
-    passed = [i for i, w in enumerate(wrong) if gates.score(repo, w, test_cmd(cfg, python), grading, tp) == 1.0]
+    if wrong:
+        with ThreadPoolExecutor(max_workers=min(4, len(wrong))) as ex:
+            scores = list(ex.map(lambda w: gates.score(repo, w, test_cmd(cfg, python), grading, tp) == 1.0, wrong))
+        passed = [i for i, ok in enumerate(scores) if ok]
+    else:
+        passed = []
     rep["adversarial"] = {"tried": len(wrong), "passed_hidden_tests": passed}
     rep["gates"]["G7_adversarial"] = None if not wrong else len(passed) / len(wrong) <= max_pass
     return rep
@@ -604,7 +610,7 @@ def _run_info(out: Path, repo: Path, cfg: dict, rt: Router, a,
     used = {r: p for r, p in roles.items() if p in rt.providers}
     info = {"started_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
             "repo": cfg["url"], "base_commit": cfg["base_commit"], "upstream_ref": ref, "upstream_hash": up,
-            "python": platform.python_version(), "harbor": _cli_version("harbor"),
+            "python": platform.python_version(), "harbor": _cli_version(os.environ.get("HARBOR_BIN", "harbor")),
             "roles": roles, "cli_versions": {p: _cli_version(rt.providers[p].cmd[0]) for p in set(used.values())
                                              if rt.providers[p].kind == "agent_cli"},
             "provider_cmds": {p: [x for x in rt.providers[p].cmd if x != "{prompt}"] for p in set(used.values())

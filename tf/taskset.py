@@ -44,7 +44,7 @@ def materialize(task: Path, upstream: Path) -> Path:
 def _load(task: Path):
     # Harbor 0.25 layout: hidden feature tests live in tests/feature/, added under tests/
     from .featuregen import add_file_patch
-    tp = "".join(add_file_patch(f"tests/{f.relative_to(task / 'tests' / 'feature')}", f.read_text())
+    tp = "".join(add_file_patch(f"tests/{f.relative_to(task / 'tests' / 'feature').as_posix()}", f.read_text())
                  for f in sorted((task / "tests" / "feature").rglob("*.py")))
     grading = json.loads((task / "tests" / "fail_to_pass.json").read_text()) + \
         json.loads((task / "tests" / "pass_to_pass.json").read_text())
@@ -130,6 +130,10 @@ def relevant_tests(test_patch: str, f2p: list[str], max_lines: int = 250) -> str
 
 def run_fairness(a) -> int:
     rt = Router(receipts=Path(a.out) / "receipts.jsonl")
+    keep = set(a.providers.split(",")) if getattr(a, "providers", None) else None
+    for name in list(rt.providers):
+        if keep and name not in keep:
+            rt.providers.pop(name)
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     verdicts = {}
     for t in _tasks(Path(a.tasks), a.limit):
@@ -173,6 +177,7 @@ def main(argv=None) -> int:
             s.add_argument("--providers", default="claude,codex"); s.add_argument("-k", type=int, default=1)
         if n == "fairness":
             s.add_argument("--author-vendor", default="anthropic")
+            s.add_argument("--providers", default=None)
     a = ap.parse_args(argv)
     return {"calibrate": run_calibration, "fairness": run_fairness, "selfcheck": selfcheck}[a.cmd](a)
 

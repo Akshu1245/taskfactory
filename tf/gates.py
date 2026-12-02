@@ -276,12 +276,20 @@ def validate(broken: Path, ref_patch: str, test_cmd: list[str], wrong_patches: l
     grading = f2p + p2p
     g["G5_nop_scores_zero"] = score(broken, "", test_cmd, grading, test_patch) == 0.0
 
+    from concurrent.futures import ThreadPoolExecutor
     ms = mutants(broken, ref_patch)
-    killed = sum(score(broken, m, test_cmd, grading, test_patch) == 0.0 for m in ms)
+    workers = min(4, max(1, len(ms)))
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        killed = sum(ex.map(lambda m: score(broken, m, test_cmd, grading, test_patch) == 0.0, ms))
     rep["mutation"] = {"generated": len(ms), "killed": killed}
     g["G6_mutation_kill"] = bool(ms) and killed / len(ms) >= min_mutation_kill
 
-    passed = [i for i, w in enumerate(wrong_patches) if score(broken, w, test_cmd, grading, test_patch) == 1.0]
+    if wrong_patches:
+        with ThreadPoolExecutor(max_workers=min(4, len(wrong_patches))) as ex:
+            scores = list(ex.map(lambda w: score(broken, w, test_cmd, grading, test_patch) == 1.0, wrong_patches))
+        passed = [i for i, ok in enumerate(scores) if ok]
+    else:
+        passed = []
     rep["adversarial"] = {"tried": len(wrong_patches), "passed_hidden_tests": passed}
     # None = not run (no wrong patches supplied). Never reported as a pass.
     g["G7_adversarial"] = None if not wrong_patches else len(passed) / len(wrong_patches) <= max_adversarial_pass
