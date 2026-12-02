@@ -14,7 +14,9 @@ Cursor, Aider, Grok). Rust 1.80+ only for `tfseal`. Test deps pinned in `require
   residual risk.
 - **Task results (measured on Windows 11 + Docker Desktop 29.10.1 + Harbor 0.25.0):**
   - **5 / 5** exported tasks pass official `harbor run` **`nop = 0.0`** and **`oracle = 1.0`** (`click-byte-size-param-type`, `click-context-env-mapping`, `click-option-conflicts-with`, `click-prompt-max-attempts`, `click-tuple-positional-completion`).
-  - **40 / 42** reference mutants caught (G6), **4 / 4** adversarial wrong solutions rejected per task (G7), and **2330 / 2357 (98.9%)** regression tests retained in Harbor containers.
+  - **5 / 5 `fair`** in independent cross-vendor fairness review (`agy`), **40 / 42** reference mutants caught (G6), **20 / 20** adversarial wrong solutions rejected (G7, `4/4` per task), and **2330 / 2357 (98.9%)** regression tests retained in Harbor containers.
+  - **Cross-vendor calibration (`claude` + `agy`, `k=1`):** `byte-size-param-type` (`0.5`, `medium`), `prompt-max-attempts` (`0.5`, `medium`), `context-env-mapping` (`1.0`, `easy`), `tuple-positional-completion` (`1.0`, `easy`), `option-conflicts-with` (`0.0`); `memorisation_flag = False` on all 5.
+  - **Tamper-evident seal (`tfseal`):** **1027 files** sealed (`OK: seal verified`, `OK: receipt chain verified`), public key in `SUBMISSION.md`.
   - **Live visual dashboard:** `python -m tf.dashboard --out .run/out` (auto-started on `http://127.0.0.1:8765` by `tf.run_factory`, auto-refreshing every 2s).
   - Full tables and receipts are generated automatically into `RESULTS.md`, `TECHNICAL.md`, `SUBMISSION.md`, and `gallery.html`.
 
@@ -39,7 +41,7 @@ team of agents runs without a long shared context (cheaper, and no role sees wha
     bash scripts/run_factory.sh            # workdir .run/, implementer claude, tester auto
     bash scripts/run_factory.sh .run claude codex
     python3 -m tf.run_factory --workdir .run --implementer claude --tester codex   # same, any OS
-    scripts\run_factory.ps1 --workdir .run --implementer claude --tester codex     # native Windows (untested)
+    scripts\run_factory.ps1 --workdir .run --implementer claude --tester agy       # native Windows (tested on Win 11)
 
 Windows 11: use WSL2 and `bash scripts/setup_wsl.sh` (WINDOWS.md). Exit codes: 0 run OK,
 2 prerequisite missing (incl. a chosen agent CLI missing or not answering READY), 3 no task accepted
