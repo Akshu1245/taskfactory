@@ -101,6 +101,16 @@ full pytest suite green). Bug-fix tasks are out of scope and none are produced.
   Linux; Windows 11 is supported through WSL2 (WINDOWS.md). Native Windows was not run on a real
   Windows machine.
 
+## Known test failures
+`pytest tests` in the build sandbox: 62 passed, 3 failed (the same 3 fail on the unmodified base repo).
+- `test_router_detects_and_separates_vendors` and `test_calibration_measures_cross_vendor_solve_rate`
+  assume only the claude and codex CLIs exist. The sandbox also has agy, so the vendor sets differ
+  (observed in the assertion output).
+- `test_portable_env_and_readonly_rmtree`: a read-only directory was not removed on this sandbox
+  filesystem. Cause not investigated.
+None of the three touches the shipped tasks, the verifier or the Harbor results. There is no CI
+workflow in the repository.
+
 ## Considered and rejected
 - Large "AI engineering team" agent packs (frontend, backend, database, DevOps roles): this pipeline
   edits one Python library; extra roles add tokens and hand-offs without adding validation.
