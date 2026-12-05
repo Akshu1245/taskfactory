@@ -1,0 +1,225 @@
+diff --git a/src/click/core.py b/src/click/core.py
+index e4b6b57..b343d01 100644
+--- a/src/click/core.py
++++ b/src/click/core.py
+@@ -2637,19 +2637,7 @@ class Parameter(ABC):
+ 
+         return False
+ 
+-    def process_value(self, ctx: Context, value: t.Any) -> t.Any:
+-        """Process the value of this parameter:
+-
+-        1. Type cast the value using :meth:`type_cast_value`.
+-        2. Check if the value is missing (see: :meth:`value_is_missing`), and raise
+-           :exc:`MissingParameter` if it is required.
+-        3. If a :attr:`callback` is set, call it to have the value replaced by the
+-           result of the callback. If the value was not set, the callback receive
+-           ``None``. This keep the legacy behavior as it was before the introduction of
+-           the :attr:`UNSET` sentinel.
+-
+-        :meta private:
+-        """
++    def _cast_and_require_value(self, ctx: Context, value: t.Any) -> t.Any:
+         # shelter `type_cast_value` from ever seeing an `UNSET` value by handling the
+         # cases in which `UNSET` gets special treatment explicitly at this layer.
+         # Subclasses can override the public `type_cast_value`, so the internal sentinel
+@@ -2664,41 +2652,61 @@ class Parameter(ABC):
+         if self.required and self.value_is_missing(value):
+             raise MissingParameter(ctx=ctx, param=self)
+ 
+-        if self.callback is not None:
+-            # Legacy case: UNSET is not exposed directly to the callback, but converted
+-            # to None.
+-            if value is UNSET:
+-                value = None
++        return value
+ 
+-            # Search for parameters with UNSET values in the context.
+-            unset_keys = {k: None for k, v in ctx.params.items() if v is UNSET}
+-            # No UNSET values, call the callback as usual.
+-            if not unset_keys:
+-                value = self.callback(ctx, self, value)
++    def _invoke_callback(self, ctx: Context, value: t.Any) -> t.Any:
++        if self.callback is None:
++            return value
+ 
+-            # Legacy case: provide a temporarily manipulated context to the callback to
+-            # hide UNSET values as None.
+-            else:
+-                # Add another layer to the context stack to clearly hint that the
+-                # context is temporarily modified.
+-                with ctx:
+-                    # Update the context parameters to replace UNSET with None.
+-                    ctx.params.update(unset_keys)
+-                    # Feed these fake context parameters to the callback.
+-                    value = self.callback(ctx, self, value)
+-                    # Restore the UNSET values in the context parameters.
+-                    ctx.params.update(
+-                        {
+-                            k: UNSET
+-                            for k in unset_keys
+-                            # Only restore keys that are present and still None, in case
+-                            # the callback modified other parameters.
+-                            if k in ctx.params and ctx.params[k] is None
+-                        }
+-                    )
++        # Legacy case: UNSET is not exposed directly to the callback, but converted
++        # to None.
++        if value is UNSET:
++            value = None
++
++        # Search for parameters with UNSET values in the context.
++        unset_keys = {k: None for k, v in ctx.params.items() if v is UNSET}
++        # No UNSET values, call the callback as usual.
++        if not unset_keys:
++            return self.callback(ctx, self, value)
++
++        # Legacy case: provide a temporarily manipulated context to the callback to
++        # hide UNSET values as None.
++        # Add another layer to the context stack to clearly hint that the
++        # context is temporarily modified.
++        with ctx:
++            # Update the context parameters to replace UNSET with None.
++            ctx.params.update(unset_keys)
++            # Feed these fake context parameters to the callback.
++            value = self.callback(ctx, self, value)
++            # Restore the UNSET values in the context parameters.
++            ctx.params.update(
++                {
++                    k: UNSET
++                    for k in unset_keys
++                    # Only restore keys that are present and still None, in case
++                    # the callback modified other parameters.
++                    if k in ctx.params and ctx.params[k] is None
++                }
++            )
+ 
+         return value
+ 
++    def process_value(self, ctx: Context, value: t.Any) -> t.Any:
++        """Process the value of this parameter:
++
++        1. Type cast the value using :meth:`type_cast_value`.
++        2. Check if the value is missing (see: :meth:`value_is_missing`), and raise
++           :exc:`MissingParameter` if it is required.
++        3. If a :attr:`callback` is set, call it to have the value replaced by the
++           result of the callback. If the value was not set, the callback receive
++           ``None``. This keep the legacy behavior as it was before the introduction of
++           the :attr:`UNSET` sentinel.
++
++        :meta private:
++        """
++        value = self._cast_and_require_value(ctx, value)
++        return self._invoke_callback(ctx, value)
++
+     def resolve_envvar_value(self, ctx: Context) -> str | None:
+         """Returns the value found in the environment variable(s) attached to this
+         parameter.
+@@ -2925,6 +2933,10 @@ class Option(Parameter):
+                      multiple times and recorded.  This is similar to ``nargs``
+                      in how it works but supports arbitrary number of
+                      arguments.
++    :param min_multiple: Minimum number of values required when ``multiple``
++                         is ``True``.
++    :param max_multiple: Maximum number of values allowed when ``multiple``
++                         is ``True``.
+     :param count: this flag makes an option increment an integer.
+     :param allow_from_autoenv: if this is enabled then the value of this
+                                parameter will be pulled from an environment
+@@ -2975,6 +2987,8 @@ class Option(Parameter):
+     default: t.Any | t.Callable[[], t.Any] | None
+ 
+     count: bool
++    min_multiple: int | None
++    max_multiple: int | None
+     allow_from_autoenv: bool
+     show_default: bool | str | None
+     show_choices: bool
+@@ -2999,6 +3013,8 @@ class Option(Parameter):
+         show_choices: bool = True,
+         show_envvar: bool = False,
+         deprecated: bool | str = False,
++        min_multiple: int | None = None,
++        max_multiple: int | None = None,
+         **attrs: t.Any,
+     ) -> None:
+         super().__init__(
+@@ -3053,6 +3069,8 @@ class Option(Parameter):
+         self.show_default = show_default
+         self.show_choices = show_choices
+         self.show_envvar = show_envvar
++        self.min_multiple = min_multiple
++        self.max_multiple = max_multiple
+ 
+         # Phase 5: validate. Raises on illegal kwarg combinations.
+         self._validate(prompt, deprecated)
+@@ -3196,6 +3214,20 @@ class Option(Parameter):
+                 raise TypeError("'count' is not valid with 'multiple'.")
+             if self.is_flag:
+                 raise TypeError("'count' is not valid with 'is_flag'.")
++        if (
++            self.min_multiple is not None or self.max_multiple is not None
++        ) and not self.multiple:
++            raise TypeError("'min_multiple' and 'max_multiple' require 'multiple=True'.")
++        if self.min_multiple is not None and self.min_multiple < 0:
++            raise ValueError("'min_multiple' must be non-negative.")
++        if self.max_multiple is not None and self.max_multiple < 0:
++            raise ValueError("'max_multiple' must be non-negative.")
++        if (
++            self.min_multiple is not None
++            and self.max_multiple is not None
++            and self.min_multiple > self.max_multiple
++        ):
++            raise ValueError("'min_multiple' cannot be greater than 'max_multiple'.")
+ 
+     def to_info_dict(self) -> dict[str, t.Any]:
+         """
+@@ -3683,7 +3715,13 @@ class Option(Parameter):
+     def process_value(self, ctx: Context, value: t.Any) -> t.Any:
+         # process_value has to be overridden on Options in order to capture
+         # `value == UNSET` cases before `type_cast_value()` gets called.
+-        if self.is_flag and not self.required and self.is_bool_flag and value is UNSET:
++        if (
++            self.is_flag
++            and not self.required
++            and self.is_bool_flag
++            and not self.multiple
++            and value is UNSET
++        ):
+             value = False
+ 
+             if self.callback is not None:
+@@ -3691,8 +3729,31 @@ class Option(Parameter):
+ 
+             return value
+ 
+-        # in the normal case, rely on Parameter.process_value
+-        return super().process_value(ctx, value)
++        value = self._cast_and_require_value(ctx, value)
++
++        if self.multiple and not ctx.resilient_parsing:
++            if self.min_multiple is not None and len(value) < self.min_multiple:
++                raise BadParameter(
++                    ngettext(
++                        "Requires at least {min} value, got {len}.",
++                        "Requires at least {min} values, got {len}.",
++                        self.min_multiple,
++                    ).format(min=self.min_multiple, len=len(value)),
++                    ctx=ctx,
++                    param=self,
++                )
++            if self.max_multiple is not None and len(value) > self.max_multiple:
++                raise BadParameter(
++                    ngettext(
++                        "Accepts at most {max} value, got {len}.",
++                        "Accepts at most {max} values, got {len}.",
++                        self.max_multiple,
++                    ).format(max=self.max_multiple, len=len(value)),
++                    ctx=ctx,
++                    param=self,
++                )
++
++        return self._invoke_callback(ctx, value)
+ 
+ 
+ class Argument(Parameter):

@@ -1,0 +1,23 @@
+[
+ "tests.test_feature_envvar_file_secret_resolution::test_context_envvar_file_suffix_inheritance",
+ "tests.test_feature_envvar_file_secret_resolution::test_direct_envvar_takes_precedence_over_file",
+ "tests.test_feature_envvar_file_secret_resolution::test_empty_file_content_treated_as_unset[\\n\\r\\n]",
+ "tests.test_feature_envvar_file_secret_resolution::test_empty_file_content_treated_as_unset[\\n]",
+ "tests.test_feature_envvar_file_secret_resolution::test_empty_file_content_treated_as_unset[\\r\\n]",
+ "tests.test_feature_envvar_file_secret_resolution::test_empty_file_content_treated_as_unset[]",
+ "tests.test_feature_envvar_file_secret_resolution::test_envvar_file_explicit_str_and_sequence",
+ "tests.test_feature_envvar_file_secret_resolution::test_envvar_file_suffix_derivation",
+ "tests.test_feature_envvar_file_secret_resolution::test_file_errors_raise_bad_parameter",
+ "tests.test_feature_envvar_file_secret_resolution::test_file_utf8_and_trailing_newline_stripping[  keep spaces  \\n-  keep spaces  ]",
+ "tests.test_feature_envvar_file_secret_resolution::test_file_utf8_and_trailing_newline_stripping[\\tkeep tabs\\t\\r\\n-\\tkeep tabs\\t]",
+ "tests.test_feature_envvar_file_secret_resolution::test_file_utf8_and_trailing_newline_stripping[line1\\nline2\\n-line1\\nline2]",
+ "tests.test_feature_envvar_file_secret_resolution::test_file_utf8_and_trailing_newline_stripping[multi-eol\\n\\r\\n-multi-eol]",
+ "tests.test_feature_envvar_file_secret_resolution::test_file_utf8_and_trailing_newline_stripping[plain-plain]",
+ "tests.test_feature_envvar_file_secret_resolution::test_file_utf8_and_trailing_newline_stripping[s\\xc3\\xabcr\\xc3\\xa9t-\\xf0\\x9f\\x94\\x91\\r\\n-s\\xebcr\\xe9t-\\U0001f511]",
+ "tests.test_feature_envvar_file_secret_resolution::test_file_utf8_and_trailing_newline_stripping[trailing-cr\\r-trailing-cr]",
+ "tests.test_feature_envvar_file_secret_resolution::test_file_utf8_and_trailing_newline_stripping[trailing-crlf\\r\\n-trailing-crlf]",
+ "tests.test_feature_envvar_file_secret_resolution::test_file_utf8_and_trailing_newline_stripping[trailing-lf\\n-trailing-lf]",
+ "tests.test_feature_envvar_file_secret_resolution::test_parameter_source_and_click_integration",
+ "tests.test_feature_envvar_file_secret_resolution::test_public_api_defaults",
+ "tests.test_feature_envvar_file_secret_resolution::test_space_only_file_is_not_empty"
+]

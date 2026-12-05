@@ -1,0 +1,259 @@
+diff --git a/src/click/core.py b/src/click/core.py
+index e4b6b57..2bb57f1 100644
+--- a/src/click/core.py
++++ b/src/click/core.py
+@@ -235,6 +235,10 @@ class Context:
+                                from environment variables is disabled.  This
+                                does not affect manually set environment
+                                variables which are always read.
++    :param envvar_file_suffix: suffix appended to environment variable names
++                               to resolve secret files (for example ``'_FILE'``).
++                               Defaults to ``None``, and inherits from
++                               ``parent.envvar_file_suffix`` when ``None``.
+     :param default_map: a dictionary (like object) with default values
+                         for parameters.
+     :param terminal_width: the width of the terminal.  The default is
+@@ -334,6 +338,7 @@ class Context:
+     token_normalize_func: t.Callable[[str], str] | None
+     resilient_parsing: bool
+     auto_envvar_prefix: str | None
++    envvar_file_suffix: str | None
+     color: bool | None
+     show_default: bool | None
+     _close_callbacks: list[t.Callable[[], t.Any]]
+@@ -360,6 +365,7 @@ class Context:
+         token_normalize_func: t.Callable[[str], str] | None = None,
+         color: bool | None = None,
+         show_default: bool | None = None,
++        envvar_file_suffix: str | None = None,
+     ) -> None:
+         #: the parent context or `None` if none exists.
+         self.parent = parent
+@@ -507,6 +513,12 @@ class Context:
+         #: Show option default values when formatting help text.
+         self.show_default = show_default
+ 
++        if envvar_file_suffix is None and parent is not None:
++            envvar_file_suffix = parent.envvar_file_suffix
++
++        #: Suffix appended to environment variable names for file-based values.
++        self.envvar_file_suffix = envvar_file_suffix
++
+         self._close_callbacks = []
+         self._depth = 0
+         self._parameter_source = {}
+@@ -2243,6 +2255,9 @@ class Parameter(ABC):
+     :param envvar: environment variable(s) that are used to provide a default value for
+         this parameter. This can be a string or a sequence of strings. If a sequence is
+         given, only the first non-empty environment variable is used for the parameter.
++    :param envvar_file: environment variable(s) pointing to a UTF-8 file containing
++        the parameter value, or ``True`` to derive file variable names by appending
++        ``ctx.envvar_file_suffix or '_FILE'`` to candidate direct envvar names.
+     :param shell_complete: A function that returns custom shell
+         completions. Used instead of the param's type completion if
+         given. Takes ``ctx, param, incomplete`` and must return a list
+@@ -2319,6 +2334,7 @@ class Parameter(ABC):
+     is_eager: bool
+     metavar: str | None
+     envvar: str | cabc.Sequence[str] | None
++    envvar_file: bool | str | cabc.Sequence[str]
+     _custom_shell_complete: (
+         t.Callable[[Context, Parameter, str], list[CompletionItem] | list[str]] | None
+     )
+@@ -2352,6 +2368,7 @@ class Parameter(ABC):
+         | None = None,
+         deprecated: bool | str = False,
+         help: str | None = None,
++        envvar_file: bool | str | cabc.Sequence[str] = False,
+     ) -> None:
+         self.name, self.opts, self.secondary_opts = self._parse_decls(
+             param_decls or (), expose_value
+@@ -2380,6 +2397,7 @@ class Parameter(ABC):
+         self.is_eager = is_eager
+         self.metavar = metavar
+         self.envvar = envvar
++        self.envvar_file = envvar_file
+         self._custom_shell_complete = shell_complete
+         self.deprecated = deprecated
+ 
+@@ -2699,22 +2717,33 @@ class Parameter(ABC):
+ 
+         return value
+ 
++    def _direct_envvars(self, ctx: Context) -> tuple[str, ...]:
++        if not self.envvar:
++            return ()
++
++        if isinstance(self.envvar, str):
++            return (self.envvar,)
++
++        return tuple(e for e in self.envvar if e)
++
+     def resolve_envvar_value(self, ctx: Context) -> str | None:
+         """Returns the value found in the environment variable(s) attached to this
+-        parameter.
++        parameter, falling back to file-backed environment variables when configured
++        via :attr:`envvar_file` or :attr:`Context.envvar_file_suffix`.
+ 
+         Environment variables values are `always returned as strings
+         <https://docs.python.org/3/library/os.html#os.environ>`_.
+ 
+         This method returns ``None`` if:
+ 
+-        - the :attr:`envvar` property is not set on the :class:`Parameter`,
++        - no direct or file environment variable is configured,
+         - the environment variable is not found in the environment,
+-        - the variable is found in the environment but its value is empty (i.e. the
+-          environment variable is present but has an empty string).
++        - the variable is found in the environment but its value (or stripped file
++          content) is empty.
+ 
+-        If :attr:`envvar` is setup with multiple environment variables,
+-        then only the first non-empty value is returned.
++        If multiple environment variables are configured, only the first non-empty
++        value is returned. Direct environment variables take precedence over file
++        environment variables.
+ 
+         .. caution::
+ 
+@@ -2724,23 +2753,48 @@ class Parameter(ABC):
+ 
+         :meta private:
+         """
+-        if not self.envvar:
+-            return None
++        direct_envvars = self._direct_envvars(ctx)
+ 
+-        if isinstance(self.envvar, str):
+-            rv = os.environ.get(self.envvar)
++        for envvar in direct_envvars:
++            rv = os.environ.get(envvar)
+ 
++            # Return the first non-empty direct environment variable value.
+             if rv:
+                 return rv
+-        else:
+-            for envvar in self.envvar:
+-                rv = os.environ.get(envvar)
+ 
+-                # Return the first non-empty value of the list of environment variables.
+-                if rv:
+-                    return rv
+-                # Else, absence of value is interpreted as an environment variable that
+-                # is not set, so proceed to the next one.
++        file_envvars: list[str] = []
++
++        if isinstance(self.envvar_file, str):
++            if self.envvar_file:
++                file_envvars.append(self.envvar_file)
++        elif isinstance(self.envvar_file, cabc.Sequence):
++            file_envvars.extend(e for e in self.envvar_file if e)
++
++        if self.envvar_file is True or ctx.envvar_file_suffix is not None:
++            suffix = ctx.envvar_file_suffix or "_FILE"
++            file_envvars.extend(f"{envvar}{suffix}" for envvar in direct_envvars)
++
++        for envvar in file_envvars:
++            filepath = os.environ.get(envvar)
++
++            if not filepath:
++                continue
++
++            try:
++                with open(filepath, encoding="utf-8") as f:
++                    rv = f.read().rstrip("\r\n")
++            except (OSError, UnicodeDecodeError) as e:
++                raise BadParameter(
++                    _(
++                        "Could not read file {filepath!r} for environment variable"
++                        " {envvar!r}: {error}."
++                    ).format(filepath=filepath, envvar=envvar, error=e),
++                    ctx=ctx,
++                    param=self,
++                ) from e
++
++            if rv:
++                return rv
+ 
+         return None
+ 
+@@ -2999,6 +3053,7 @@ class Option(Parameter):
+         show_choices: bool = True,
+         show_envvar: bool = False,
+         deprecated: bool | str = False,
++        envvar_file: bool | str | cabc.Sequence[str] = False,
+         **attrs: t.Any,
+     ) -> None:
+         super().__init__(
+@@ -3007,6 +3062,7 @@ class Option(Parameter):
+             multiple=multiple,
+             deprecated=deprecated,
+             help=help,
++            envvar_file=envvar_file,
+             **attrs,
+         )
+ 
+@@ -3552,29 +3608,23 @@ class Option(Parameter):
+             **prompt_kwargs,
+         )
+ 
++    def _direct_envvars(self, ctx: Context) -> tuple[str, ...]:
++        envvars = super()._direct_envvars(ctx)
++
++        if self.allow_from_autoenv and ctx.auto_envvar_prefix is not None and self.name:
++            return (*envvars, f"{ctx.auto_envvar_prefix}_{self.name.upper()}")
++
++        return envvars
++
+     def resolve_envvar_value(self, ctx: Context) -> str | None:
+         """:class:`Option` resolves its environment variable the same way as
+-        :func:`Parameter.resolve_envvar_value`, but it also supports
+-        :attr:`Context.auto_envvar_prefix`. If we could not find an environment from
+-        the :attr:`envvar` property, we fallback on :attr:`Context.auto_envvar_prefix`
+-        to build dynamiccaly the environment variable name using the
++        :func:`Parameter.resolve_envvar_value`, and also supports
++        :attr:`Context.auto_envvar_prefix` using the
+         :python:`{ctx.auto_envvar_prefix}_{self.name.upper()}` template.
+ 
+         :meta private:
+         """
+-        rv = super().resolve_envvar_value(ctx)
+-
+-        if rv is not None:
+-            return rv
+-
+-        if self.allow_from_autoenv and ctx.auto_envvar_prefix is not None and self.name:
+-            envvar = f"{ctx.auto_envvar_prefix}_{self.name.upper()}"
+-            rv = os.environ.get(envvar)
+-
+-            if rv:
+-                return rv
+-
+-        return None
++        return super().resolve_envvar_value(ctx)
+ 
+     def value_from_envvar(self, ctx: Context) -> t.Any:
+         """For :class:`Option`, this method processes the raw environment variable
+@@ -3715,6 +3765,7 @@ class Argument(Parameter):
+         param_decls: cabc.Sequence[str],
+         required: bool | None = None,
+         help: str | None = None,
++        envvar_file: bool | str | cabc.Sequence[str] = False,
+         **attrs: t.Any,
+     ) -> None:
+         # Auto-detect the requirement status of the argument if not explicitly set.
+@@ -3730,7 +3781,13 @@ class Argument(Parameter):
+         if "multiple" in attrs:
+             raise TypeError("__init__() got an unexpected keyword argument 'multiple'.")
+ 
+-        super().__init__(param_decls, required=required, help=help, **attrs)
++        super().__init__(
++            param_decls,
++            required=required,
++            help=help,
++            envvar_file=envvar_file,
++            **attrs,
++        )
+ 
+     @property
+     def human_readable_name(self) -> str:

@@ -1,0 +1,825 @@
+[
+ {
+  "id": "byte-size-param-type",
+  "category": "parameter-type",
+  "title": "Human-readable ByteSize parameter type",
+  "summary": "Adds a ByteSize ParamType that converts human-readable byte size strings such as '10MB', '1.5GiB', or '512' into integer byte counts. CLI authors building tools with buffer limits, cache quotas, or file size thresholds can accept natural unit suffixes with built-in bounds validation instead of writing custom parsing callbacks.",
+  "public_api": [
+   "click.ByteSize",
+   "click.types.ByteSize(min: int | None = None, max: int | None = None, si_base: t.Literal[1000, 1024] = 1000) -> ParamType[int]",
+   "ByteSize.convert(self, value: int | str, param: Parameter | None, ctx: Context | None) -> int",
+   "ByteSize.to_info_dict(self) -> dict[str, t.Any]"
+  ],
+  "rules": [
+   "ByteSize.__init__ validates that si_base is 1000 or 1024, min is >= 0 if provided, max is >= 0 if provided, and min <= max when both are set; otherwise raises ValueError.",
+   "ByteSize.name is 'size' (so make_metavar defaults to 'SIZE'); to_info_dict returns {'param_type': 'ByteSize', 'name': 'size', 'min': self.min, 'max': self.max, 'si_base': self.si_base}.",
+   "Accepts int values directly (excluding bool, which fails with BadParameter); accepts strings with optional leading/trailing whitespace and optional whitespace between the numeric value and unit suffix.",
+   "Recognizes case-insensitive suffixes: '' or 'B' (1), IEC binary suffixes 'KiB', 'MiB', 'GiB', 'TiB', 'PiB' (always powers of 1024), and SI/short suffixes 'K', 'KB', 'M', 'MB', 'G', 'GB', 'T', 'TB', 'P', 'PB' (powers of self.si_base, default 1000).",
+   "Uses decimal.Decimal (imported lazily inside convert) to multiply the numeric value by the unit multiplier and truncates via int(...) to avoid floating-point rounding errors; rejects NaN, Infinity, negative numbers, empty strings, and unknown suffixes with BadParameter.",
+   "If min is not None and converted < min, or max is not None and converted > max, calls self.fail(...) raising BadParameter with the offending value and range."
+  ],
+  "files": [
+   "src/click/types.py",
+   "src/click/__init__.py"
+  ]
+ },
+ {
+  "id": "mutually-exclusive-conflicts-with",
+  "category": "option-rules",
+  "title": "Mutually exclusive parameters via conflicts_with",
+  "summary": "Adds a conflicts_with parameter to Parameter, Option, and Argument so CLI authors can declare that providing one parameter precludes providing specific other parameters. Click handles conflict detection centrally after parsing while respecting defaults, default_map, eager options, and resilient parsing.",
+  "public_api": [
+   "Parameter(..., conflicts_with: cabc.Sequence[str] | None = None)",
+   "Option(..., conflicts_with: cabc.Sequence[str] | None = None)",
+   "Argument(..., conflicts_with: cabc.Sequence[str] | None = None)",
+   "Parameter.conflicts_with: tuple[str, ...]"
+  ],
+  "rules": [
+   "Parameter stores conflicts_with as tuple(conflicts_with or ()). Parameter.to_info_dict() omits 'conflicts_with' when empty so default Parameter info dicts remain unchanged, and includes 'conflicts_with': list(self.conflicts_with) when non-empty.",
+   "In Command.parse_args, after parameter processing and before raising on extra args (skipped when ctx.resilient_parsing is True), validates that every name in param.conflicts_with refers to a declared parameter on the command and is not param.name itself; otherwise raises ValueError.",
+   "A parameter is considered explicitly provided only when ctx.get_parameter_source(name) is not None and < ParameterSource.DEFAULT_MAP (i.e. PROMPT, COMMANDLINE, or ENVIRONMENT). Values from DEFAULT or DEFAULT_MAP never trigger conflicts.",
+   "Conflict checking is treated symmetrically: if param A declares conflicts_with=('b',) and both A and B are explicitly provided, raises UsageError(message, ctx=ctx) whose message contains both parameters' get_error_hint(ctx) strings (e.g. \"Illegal usage: '--a' cannot be used together with '--b'.\").",
+   "Eager options such as --help or --version still execute before conflict validation runs, and resilient_parsing=True skips conflict checks so shell completion never fails."
+  ],
+  "files": [
+   "src/click/core.py"
+  ]
+ },
+ {
+  "id": "option-help-sections",
+  "category": "help-output",
+  "title": "Group options into custom named help sections",
+  "summary": "Adds a help_section parameter to Option so CLI commands with many flags can organize options into labeled sections such as 'Output Options' or 'Network Options' in --help output. Options without a section remain in the standard 'Options' block, preserving existing layout by default.",
+  "public_api": [
+   "Option(..., help_section: str | None = None)",
+   "Option.help_section: str | None"
+  ],
+  "rules": [
+   "Option.__init__ accepts help_section: str | None = None; if help_section == '', raises ValueError('help_section must not be empty.').",
+   "Option.to_info_dict() includes 'help_section' only when self.help_section is not None so default Option info dicts are unchanged.",
+   "In Command.format_options, options with help_section=None are emitted first under the standard _('Options') section heading.",
+   "Options with a non-None help_section are grouped by section name in order of first appearance in self.get_params(ctx) and rendered after _('Options') (and before Group.format_commands) using formatter.section(section_name) and formatter.write_dl(rows).",
+   "Hidden options (hidden=True, whose get_help_record returns None) are excluded; if every option assigned to a given help_section is hidden, that section heading is not emitted."
+  ],
+  "files": [
+   "src/click/core.py"
+  ]
+ },
+ {
+  "id": "group-command-aliases",
+  "category": "command-structure",
+  "title": "Subcommand aliases on Group",
+  "summary": "Allows registering one or more alias names for any subcommand on a Group via add_command, @group.command, and @group.group. Users can invoke commands by short aliases while context resolution, help listings, close-match suggestions, and shell completion keep canonical command behavior consistent.",
+  "public_api": [
+   "Group.add_command(self, cmd: Command, name: str | None = None, aliases: cabc.Sequence[str] | None = None) -> None",
+   "Group.command(self, *args: t.Any, aliases: cabc.Sequence[str] | None = None, **kwargs: t.Any)",
+   "Group.group(self, *args: t.Any, aliases: cabc.Sequence[str] | None = None, **kwargs: t.Any)",
+   "Group.get_command_aliases(self, cmd_name: str) -> list[str]"
+  ],
+  "rules": [
+   "Group.add_command validates that no alias is empty, no alias equals the canonical command name, and no alias collides with an existing command name or existing alias on the group; adding a command whose name collides with an existing alias also raises ValueError.",
+   "Group.get_command_aliases(cmd_name) returns a list of registered aliases for cmd_name in registration order, or [] if none exist.",
+   "Group.resolve_command resolves an alias (applying ctx.token_normalize_func to both the input token and registered aliases when configured) to the canonical command name and Command object, so ctx.invoked_subcommand, sub_ctx.info_name, default_map, and auto_envvar_prefix use the canonical name.",
+   "Group.list_commands returns only canonical command names (aliases are not listed as separate rows); Group.format_commands formats a command with aliases as f\"{subcommand} ({', '.join(aliases)})\" in the left column and uses that label width when computing short-help truncation.",
+   "NoSuchCommand possibilities include both canonical command names and registered aliases; Group.shell_complete returns CompletionItem entries for canonical names as well as aliases matching incomplete (with help=command.get_short_help_str()) for non-hidden commands."
+  ],
+  "files": [
+   "src/click/core.py"
+  ]
+ },
+ {
+  "id": "nushell-completion-backend",
+  "category": "shell-completion",
+  "title": "Nushell shell completion backend",
+  "summary": "Adds NushellComplete as a built-in shell completion class registered under 'nushell' in click.shell_completion. Applications using Click gain native Nushell completion script generation and runtime completion formatting alongside Bash, Zsh, Fish, and PowerShell.",
+  "public_api": [
+   "click.shell_completion.NushellComplete(ShellComplete)",
+   "NushellComplete.name = 'nushell'",
+   "NushellComplete.get_completion_args(self) -> tuple[list[str], str]",
+   "NushellComplete.format_completion(self, item: CompletionItem[str]) -> str",
+   "get_completion_class(shell: t.Literal['nushell']) -> type[NushellComplete]"
+  ],
+  "rules": [
+   "NushellComplete is registered in _available_shells under 'nushell', so get_completion_class('nushell') returns NushellComplete and shell_complete(..., 'nushell_source') / shell_complete(..., 'nushell_complete') succeed with exit code 0.",
+   "NushellComplete.source() formats a Nushell completion template containing complete_func, complete_var, prog_name, and the 'nushell_complete' instruction.",
+   "NushellComplete.get_completion_args() reads COMP_WORDS (split via split_arg_string) and COMP_CWORD (parsed as int), returning (cwords[1:cword], cwords[cword]) or '' for incomplete when cword >= len(cwords).",
+   "NushellComplete.format_completion(item) returns a single line formatted as f'{item.type}\\t{value}\\t{help_}', replacing any tab, newline, or carriage return in item.value or item.help with a single space and using '_' when item.help is None or empty."
+  ],
+  "files": [
+   "src/click/shell_completion.py"
+  ]
+ },
+ {
+  "id": "dotenv-file-context-loading",
+  "category": "env-config",
+  "title": "Isolated .env file loading on Context",
+  "summary": "Adds a parse_env_file utility and env_file / env_file_override options on Context so Click commands can load configuration from one or more .env files without mutating process-global os.environ. Child contexts inherit the loaded environment variables automatically.",
+  "public_api": [
+   "click.utils.parse_env_file(path: str | os.PathLike[str]) -> dict[str, str]",
+   "Context(..., env_file: str | os.PathLike[str] | cabc.Sequence[str | os.PathLike[str]] | None = None, env_file_override: bool = False)"
+  ],
+  "rules": [
+   "parse_env_file(path) opens path as UTF-8 text (raising FileError(os.fspath(path), hint=e.strerror) on OSError), ignores blank lines and lines starting with '#' after stripping leading whitespace, strips an optional leading 'export ' prefix, and parses KEY=VALUE pairs.",
+   "Single-quoted values preserve literal text; double-quoted values unescape \\n, \\r, \\t, \\\", and \\\\; unquoted values strip surrounding whitespace and trailing inline comments preceded by whitespace (' #'). Malformed non-empty, non-comment lines without '=' raise ClickException.",
+   "Context accepts a single path or sequence of paths for env_file (applied in order so later files override earlier keys) and never mutates os.environ. Child contexts inherit parent's loaded env mapping and merge any child env_file entries on top.",
+   "Parameter.resolve_envvar_value and Option.resolve_envvar_value (including auto_envvar_prefix) check os.environ first and loaded env_file values second when env_file_override=False, or loaded env_file values first and os.environ second when env_file_override=True.",
+   "Empty-string values in either source are treated as unset and skipped (matching existing Click envvar semantics), and resolved values record ParameterSource.ENVIRONMENT."
+  ],
+  "files": [
+   "src/click/utils.py",
+   "src/click/core.py"
+  ]
+ },
+ {
+  "id": "prompt-confirm-max-attempts",
+  "category": "terminal-ui",
+  "title": "Bounded retry limit for prompt and confirm",
+  "summary": "Adds a max_attempts parameter to click.prompt and click.confirm so interactive commands can abort cleanly after a fixed number of invalid entries rather than looping indefinitely. This prevents runaway loops in scripted or unattended invocations while keeping unlimited retries as the default.",
+  "public_api": [
+   "click.prompt(..., max_attempts: int | None = None)",
+   "click.confirm(..., max_attempts: int | None = None)"
+  ],
+  "rules": [
+   "Both prompt and confirm validate that max_attempts is None or >= 1; passing an integer < 1 raises ValueError.",
+   "When max_attempts is None (default), prompt and confirm keep their existing infinite retry loop behavior.",
+   "In prompt, each invalid type conversion (UsageError from value_proc), empty submission when default is None, or confirmation_prompt mismatch counts as one failed attempt (and still echoes the error message); once failed attempts reach max_attempts, prompt raises Abort().",
+   "In confirm, each response that is not 'y'/'yes', 'n'/'no', or empty string with a non-None default counts as one failed attempt (echoing 'Error: invalid input'); once failed attempts reach max_attempts, confirm raises Abort()."
+  ],
+  "files": [
+   "src/click/termui.py"
+  ]
+ },
+ {
+  "id": "cli-runner-tty-and-terminal-size",
+  "category": "testing-utils",
+  "title": "TTY and terminal size simulation in CliRunner",
+  "summary": "Adds isatty and terminal_size options to CliRunner, CliRunner.isolation, and CliRunner.invoke so tests can exercise TTY-gated features such as click.clear, click.pause, ProgressBar rendering, and width-dependent help formatting. Defaults remain False and None so existing non-TTY tests are unaffected.",
+  "public_api": [
+   "CliRunner(..., isatty: bool = False, terminal_size: tuple[int, int] | None = None)",
+   "CliRunner.isolation(..., isatty: bool | None = None, terminal_size: tuple[int, int] | None = None)",
+   "CliRunner.invoke(..., isatty: bool | None = None, terminal_size: tuple[int, int] | None = None)"
+  ],
+  "rules": [
+   "terminal_size must be None or a 2-tuple (columns, lines) of positive integers (> 0); invalid values raise ValueError in __init__ or isolation.",
+   "isolation and invoke inherit self.isatty and self.terminal_size when their arguments are None, and override them for the call when explicitly provided.",
+   "When effective isatty is True, sys.stdin.isatty(), sys.stdout.isatty(), and sys.stderr.isatty() inside isolation return True (while remaining False when effective isatty is False).",
+   "When effective terminal_size=(cols, lines) is set, formatting.FORCED_WIDTH is set to cols and shutil.get_terminal_size is patched inside isolation to return os.terminal_size((cols, lines)); both FORCED_WIDTH and shutil.get_terminal_size are always restored in finally."
+  ],
+  "files": [
+   "src/click/testing.py"
+  ]
+ },
+ {
+  "id": "duration-param-type",
+  "category": "parameter-type",
+  "title": "Human-readable Duration parameter type",
+  "summary": "Adds a Duration ParamType that parses compound duration strings like '1h30m', '500ms', or '2d 4h' as well as numeric values into datetime.timedelta objects. CLI authors accepting timeouts, intervals, or retention windows get strict unit parsing and min/max bounds checking out of the box.",
+  "public_api": [
+   "click.Duration",
+   "click.types.Duration(min: timedelta | None = None, max: timedelta | None = None, allow_negative: bool = False, default_unit: t.Literal['ms', 's', 'm', 'h', 'd', 'w'] = 's') -> ParamType[timedelta]",
+   "Duration.convert(self, value: timedelta | int | float | str, param: Parameter | None, ctx: Context | None) -> timedelta",
+   "Duration.to_info_dict(self) -> dict[str, t.Any]"
+  ],
+  "rules": [
+   "Duration.__init__ validates default_unit is one of {'ms', 's', 'm', 'h', 'd', 'w'} and min <= max when both are provided, raising ValueError otherwise. Duration.name is 'duration'.",
+   "to_info_dict returns {'param_type': 'Duration', 'name': 'duration', 'min': self.min, 'max': self.max, 'allow_negative': self.allow_negative, 'default_unit': self.default_unit}.",
+   "Accepts datetime.timedelta directly (subject to allow_negative and min/max), int or float (excluding bool, interpreted in default_unit), or strings containing an optional leading '+'/'-' sign followed by one or more '<number><unit>' segments separated by optional whitespace (or a bare number using default_unit).",
+   "Supported case-insensitive units: 'ms' (milliseconds), 's' (seconds), 'm' (minutes), 'h' (hours), 'd' (days), 'w' (weeks). Rejects bool, empty strings, unknown units, multiple signs, NaN, and Infinity with BadParameter.",
+   "Rejects negative timedeltas when allow_negative=False, and values where min is not None and rv < min or max is not None and rv > max, raising BadParameter."
+  ],
+  "files": [
+   "src/click/types.py",
+   "src/click/__init__.py"
+  ]
+ },
+ {
+  "id": "parameter-requires-dependency",
+  "category": "option-rules",
+  "title": "Co-required parameter dependencies via requires",
+  "summary": "Adds a requires sequence to Parameter, Option, and Argument so providing one parameter can require that other specified parameters are also explicitly supplied. This captures common CLI patterns like --ssl-cert requiring --ssl-key without writing repetitive multi-parameter callbacks.",
+  "public_api": [
+   "Parameter(..., requires: cabc.Sequence[str] | None = None)",
+   "Option(..., requires: cabc.Sequence[str] | None = None)",
+   "Argument(..., requires: cabc.Sequence[str] | None = None)",
+   "Parameter.requires: tuple[str, ...]"
+  ],
+  "rules": [
+   "Parameter stores requires as tuple(requires or ()). Parameter.to_info_dict() includes 'requires': list(self.requires) only when non-empty.",
+   "In Command.parse_args (skipped when ctx.resilient_parsing is True), validates that every name in param.requires matches a parameter name in self.get_params(ctx) and is not param.name; otherwise raises ValueError.",
+   "Dependency enforcement triggers only when ctx.get_parameter_source(param.name) is not None and < ParameterSource.DEFAULT_MAP (PROMPT, COMMANDLINE, or ENVIRONMENT).",
+   "For each required target name in param.requires (in declaration order), if ctx.get_parameter_source(target) is None or >= ParameterSource.DEFAULT_MAP, raises MissingParameter(message=f'Required when {param.get_error_hint(ctx)} is set.', ctx=ctx, param=target_param).",
+   "If param itself was not explicitly provided (source is None, DEFAULT, or DEFAULT_MAP), its requires list is not enforced; eager options like --help still run before dependency checks."
+  ],
+  "files": [
+   "src/click/core.py"
+  ]
+ },
+ {
+  "id": "command-examples-section",
+  "category": "help-output",
+  "title": "Structured Examples section on Command help",
+  "summary": "Adds an examples attribute and format_examples hook to Command so CLIs can declare usage examples that render in a dedicated 'Examples' section of --help. Supports both raw example blocks and aligned (command, description) pairs formatted with HelpFormatter.",
+  "public_api": [
+   "Command(..., examples: cabc.Sequence[str | tuple[str, str]] | None = None)",
+   "Command.examples: list[str | tuple[str, str]] | None",
+   "Command.format_examples(self, ctx: Context, formatter: HelpFormatter) -> None"
+  ],
+  "rules": [
+   "Command.__init__ validates that if examples is provided, every element is either a str or a 2-tuple of str; invalid elements raise TypeError.",
+   "Command.to_info_dict() includes 'examples' only when self.examples is not None so default Command info dicts remain unchanged.",
+   "Command.format_help calls self.format_examples(ctx, formatter) after format_options and before format_epilog.",
+   "When self.examples is non-empty, format_examples opens formatter.section(_('Examples')). Consecutive (cmd, desc) 2-tuples are rendered together with formatter.write_dl(...), and str entries are dedented with inspect.cleandoc and rendered with formatter.write_text(...)."
+  ],
+  "files": [
+   "src/click/core.py"
+  ]
+ },
+ {
+  "id": "group-default-command",
+  "category": "command-structure",
+  "title": "Default subcommand on Group",
+  "summary": "Adds a default_command parameter to Group so invoking a group without specifying a subcommand automatically dispatches to a designated subcommand. Unlike invoke_without_command, this routes execution cleanly into a full Click Command with its own options, context, and result callback integration.",
+  "public_api": [
+   "Group(..., default_command: str | None = None)",
+   "Group.default_command: str | None"
+  ],
+  "rules": [
+   "Group.__init__ raises ValueError if default_command is not None and invoke_without_command=True.",
+   "When default_command is set and no_args_is_help is None in Group.__init__, no_args_is_help defaults to False (matching invoke_without_command=True behavior).",
+   "When Group.invoke runs with empty ctx._protected_args and self.default_command is set, it resolves self.get_command(ctx, self.default_command) (raising NoSuchCommand(self.default_command, possibilities=self.commands, ctx=ctx) if missing), sets ctx.invoked_subcommand = self.default_command, invokes the group callback, creates and invokes sub_ctx with args=[], and passes the return value (or [rv] when self.chain=True) to _result_callback.",
+   "Passing an unrecognized subcommand token still raises NoSuchCommand rather than falling back to default_command.",
+   "Group.format_commands appends '(default)' to the default command's short help string (or uses '(default)' when short help is empty)."
+  ],
+  "files": [
+   "src/click/core.py"
+  ]
+ },
+ {
+  "id": "path-complete-extensions",
+  "category": "shell-completion",
+  "title": "Extension-filtered filesystem completion for Path",
+  "summary": "Adds a complete_extensions parameter to click.Path so shell completion can suggest only directories and files matching allowed extensions rather than all files in the directory. This improves CLI ergonomics for commands expecting specific file formats like '.json', '.yaml', or '.py'.",
+  "public_api": [
+   "Path(..., complete_extensions: cabc.Sequence[str] | None = None)",
+   "Path.complete_extensions: tuple[str, ...] | None",
+   "Path.shell_complete(self, ctx: Context, param: Parameter, incomplete: str) -> list[CompletionItem]"
+  ],
+  "rules": [
+   "Path.__init__ normalizes complete_extensions to a tuple of lowercase extensions each starting with '.' (prepending '.' if omitted), raising ValueError if any entry is empty or whitespace-only after stripping leading dots.",
+   "When complete_extensions is None (default), Path.shell_complete keeps its exact existing behavior returning [CompletionItem(incomplete, type='dir' or 'file')].",
+   "When complete_extensions is set, Path.shell_complete scans the directory implied by incomplete (current directory '.' when incomplete has no directory separator) without raising on missing/unreadable directories (returning []).",
+   "Skips entries whose name starts with '.' unless the basename prefix of incomplete starts with '.'. Includes directories (when dir_okay=True, suffixed with os.sep) and regular files whose name case-insensitively ends with one of complete_extensions (when file_okay=True), returning sorted CompletionItem(candidate_path, type='plain') objects."
+  ],
+  "files": [
+   "src/click/types.py"
+  ]
+ },
+ {
+  "id": "config-file-default-map-option",
+  "category": "env-config",
+  "title": "Eager config_option decorator for default_map loading",
+  "summary": "Adds a config_option decorator that creates an eager --config option to load JSON or INI configuration files into Context.default_map before other parameters are parsed. Applications gain zero-boilerplate config-file support that integrates cleanly with ParameterSource.DEFAULT_MAP and subcommand sections.",
+  "public_api": [
+   "click.config_option(*param_decls: str, loader: t.Callable[[t.IO[t.Any]], cabc.Mapping[str, t.Any]] | None = None, **kwargs: t.Any) -> t.Callable[[FC], FC]",
+   "click.decorators.config_option(...)"
+  ],
+  "rules": [
+   "Defaults param_decls to ('--config',), is_eager=True, expose_value=False, type=Path(dir_okay=False), and help=_('Read option defaults from the specified config file.').",
+   "When value is None or ctx.resilient_parsing is True, the callback returns immediately. If the path does not exist and ctx.get_parameter_source(param.name) < ParameterSource.DEFAULT_MAP, raises BadParameter; if missing and sourced from DEFAULT/DEFAULT_MAP, returns without error.",
+   "Uses custom loader(file_obj) if provided; otherwise infers format from lowercase suffix: '.json' via json.load, '.ini' or '.cfg' via configparser.ConfigParser (mapping [DEFAULT] keys with '-' replaced by '_' to top-level keys and each section into nested dicts). Unsupported extensions, non-Mapping results, or parse errors (json.JSONDecodeError, configparser.Error, OSError) raise BadParameter.",
+   "Deep-merges the loaded mapping into ctx.default_map (initializing ctx.default_map = {} if None) without overwriting existing keys already present in ctx.default_map, so parameters populated from the file report ParameterSource.DEFAULT_MAP."
+  ],
+  "files": [
+   "src/click/decorators.py",
+   "src/click/__init__.py"
+  ]
+ },
+ {
+  "id": "prompt-numbered-choices",
+  "category": "terminal-ui",
+  "title": "Numbered choice selection menu in prompt",
+  "summary": "Adds a numbered_choices option to click.prompt for Choice types, displaying a 1-based numbered list of options and accepting either the option number or its text value. Users interacting with long or complex choices can type a single digit instead of the full choice string.",
+  "public_api": [
+   "click.prompt(..., numbered_choices: bool = False)"
+  ],
+  "rules": [
+   "When numbered_choices=True, prompt validates that isinstance(type, Choice) (else raises TypeError) and len(type.choices) > 0 (else raises ValueError).",
+   "Before prompting, echoes each choice on its own line formatted as f'  {idx}) {choice}' (1-based) to stderr when err=True else stdout, and omits the inline '(a, b, c)' choice list from the prompt line itself.",
+   "Accepts either a 1-based integer index string (e.g. '1' .. str(len(type.choices))) mapping to the corresponding choice in type.choices, or any valid choice text accepted by value_proc (including Choice.case_sensitive and normalize_choice).",
+   "Out-of-range integer indices (e.g. '0', '-1', or > len(type.choices)) or invalid strings echo an 'Error: ...' message (to stderr if err=True) and re-prompt; respects default, show_default, confirmation_prompt, and max_attempts if enabled."
+  ],
+  "files": [
+   "src/click/termui.py"
+  ]
+ },
+ {
+  "id": "cli-runner-prompt-recording-and-response",
+  "category": "testing-utils",
+  "title": "Prompt transcript recording and keyed prompt_responses in CliRunner",
+  "summary": "Adds PromptRecord tracking on Result.prompts and a prompt_responses mapping/callable parameter on CliRunner.isolation and CliRunner.invoke. Tests can assert exact prompt text, hidden flags, and order, or supply prompt-keyed responses for conditional interactive flows without brittle line counting.",
+  "public_api": [
+   "click.testing.PromptRecord(prompt: str, response: str, hidden: bool)",
+   "Result.prompts: tuple[PromptRecord, ...]",
+   "CliRunner.isolation(..., prompt_responses: cabc.Mapping[str, str] | t.Callable[[str, bool], str] | None = None)",
+   "CliRunner.invoke(..., prompt_responses: cabc.Mapping[str, str] | t.Callable[[str, bool], str] | None = None)"
+  ],
+  "rules": [
+   "PromptRecord is a class in click.testing storing prompt: str, response: str, and hidden: bool with value equality and repr; Result.prompts defaults to () and holds a tuple of PromptRecord objects in invocation order.",
+   "Every prompt handled by visible_input (hidden=False) or hidden_input (hidden=True) during CliRunner.isolation appends a PromptRecord to Result.prompts, even when using standard input=...",
+   "When prompt_responses is a callable, it is called as prompt_responses(prompt_text, hidden) to obtain the response string (echoing as visible or hidden input normally does).",
+   "When prompt_responses is a Mapping, it resolves the response by checking exact key match against prompt_text first, then substring match in key insertion order; if no key matches, it falls back to reading from the input stream if data remains, else raises EOFError (causing Click to Abort)."
+  ],
+  "files": [
+   "src/click/testing.py"
+  ]
+ },
+ {
+  "id": "key-value-param-type",
+  "category": "parameter-type",
+  "title": "Typed KeyValue parameter type",
+  "summary": "Adds a KeyValue ParamType that parses delimited key-value strings like 'timeout=30' into typed (key, value) tuples using configurable key_type and value_type converters. Ideal for repeatable options such as --set key=value or --header Name:Value without manual string splitting in callbacks.",
+  "public_api": [
+   "click.KeyValue",
+   "click.types.KeyValue(separator: str = '=', key_type: ParamType[t.Any] | type[t.Any] | None = None, value_type: ParamType[t.Any] | type[t.Any] | None = None, allow_empty_value: bool = True, strip_key: bool = False, strip_value: bool = False)",
+   "KeyValue.convert(self, value: str | tuple[t.Any, t.Any], param: Parameter | None, ctx: Context | None) -> tuple[t.Any, t.Any]",
+   "KeyValue.get_metavar(self, param: Parameter, ctx: Context) -> str",
+   "KeyValue.to_info_dict(self) -> dict[str, t.Any]"
+  ],
+  "rules": [
+   "KeyValue.__init__ raises ValueError if separator == ''; converts key_type and value_type via convert_type (defaulting to STRING). KeyValue.name is 'key=value' (or f'key{separator}value').",
+   "get_metavar returns f'{key_mv}{self.separator}{val_mv}' where key_mv is 'KEY' if key_type is STRING else key_type.name.upper(), and val_mv is 'VALUE' if value_type is STRING else value_type.name.upper().",
+   "Accepts a 2-tuple (k, v) directly or a str partitioned on the first occurrence of self.separator (allowing the value itself to contain separator characters); non-str values that are not 2-tuples fail with BadParameter.",
+   "Optionally strips key/value whitespace when strip_key/strip_value are True; fails with BadParameter if separator is absent, if the key is empty, or if allow_empty_value=False and the value is empty.",
+   "Converts both key and value via self.key_type(key, param, ctx) and self.value_type(val, param, ctx), propagating BadParameter on conversion failure, and returns (converted_key, converted_val)."
+  ],
+  "files": [
+   "src/click/types.py",
+   "src/click/__init__.py"
+  ]
+ },
+ {
+  "id": "parameter-required-if",
+  "category": "option-rules",
+  "title": "Conditional requirement via required_if",
+  "summary": "Adds a required_if rule to Parameter, Option, and Argument so a parameter becomes required only when another parameter equals a specific value or when a context predicate returns True. Enables clean conditional validation across CLI, environment, and default_map sources.",
+  "public_api": [
+   "Parameter(..., required_if: cabc.Mapping[str, t.Any] | t.Callable[[Context], bool] | None = None)",
+   "Option(..., required_if: cabc.Mapping[str, t.Any] | t.Callable[[Context], bool] | None = None)",
+   "Argument(..., required_if: cabc.Mapping[str, t.Any] | t.Callable[[Context], bool] | None = None)",
+   "Parameter.required_if: cabc.Mapping[str, t.Any] | t.Callable[[Context], bool] | None"
+  ],
+  "rules": [
+   "Parameter.__init__ raises TypeError if required_if is not None, not a Mapping, and not callable; Parameter.to_info_dict() omits 'required_if' when None.",
+   "In Command.parse_args (skipped when ctx.resilient_parsing is True), if required_if is a Mapping, validates that every key exists in the command's parameters and is not param.name, raising ValueError otherwise.",
+   "Evaluates the condition after all parameters are processed: if callable, calls required_if(ctx); if Mapping, checks all(ctx.params.get(k) == expected for k, expected in required_if.items()).",
+   "When the condition evaluates to True and the parameter has no supplied value (value is UNSET before sentinel cleanup, or None when not explicitly supplied via default, or () when multiple=True or nargs != 1), raises MissingParameter(ctx=ctx, param=param)."
+  ],
+  "files": [
+   "src/click/core.py"
+  ]
+ },
+ {
+  "id": "help-all-recursive-option",
+  "category": "help-output",
+  "title": "Recursive help_all_option decorator",
+  "summary": "Adds a help_all_option decorator (defaulting to --help-all) that prints the help text for a command or group together with all non-hidden subcommands recursively and exits. Useful for generating complete CLI reference output or inspecting nested command trees in a single invocation.",
+  "public_api": [
+   "click.help_all_option(*param_decls: str, max_depth: int | None = None, **kwargs: t.Any) -> t.Callable[[FC], FC]",
+   "click.decorators.help_all_option(...)"
+  ],
+  "rules": [
+   "Validates max_depth is None or >= 0, raising ValueError if < 0.",
+   "Defaults param_decls to ('--help-all',), is_flag=True, expose_value=False, is_eager=True, and help=_('Show help for all commands and exit.').",
+   "When invoked with a truthy value and not ctx.resilient_parsing, prints ctx.get_help() followed by the help of each non-hidden subcommand (sorted via Group.list_commands) recursively depth-first up to max_depth levels (max_depth=0 prints only the current command).",
+   "Creates each child context with ctx._make_sub_context(cmd) so command_path, terminal_width, max_content_width, and show_default propagate accurately; separates each help block with '\\n\\n', respects ctx.color, and exits via ctx.exit()."
+  ],
+  "files": [
+   "src/click/decorators.py",
+   "src/click/__init__.py"
+  ]
+ },
+ {
+  "id": "group-abbreviated-commands",
+  "category": "command-structure",
+  "title": "Unambiguous command prefix matching on Group",
+  "summary": "Adds an allow_abbreviated_commands flag to Group so users can invoke subcommands by any unambiguous prefix (e.g. 'stat' for 'status'). Ambiguous prefixes fail with a clear error listing all matching commands instead of guessing.",
+  "public_api": [
+   "Group(..., allow_abbreviated_commands: bool = False)",
+   "Group.allow_abbreviated_commands: bool"
+  ],
+  "rules": [
+   "When allow_abbreviated_commands=False (default), Group.resolve_command retains its exact existing behavior.",
+   "When allow_abbreviated_commands=True and an exact command lookup (including ctx.token_normalize_func if set) returns None, and the token does not start with an option prefix (_split_opt(cmd_name)[0] == ''), checks all non-hidden commands from self.list_commands(ctx) whose normalized name starts with cmd_name.",
+   "If exactly one visible command matches, resolves to that canonical command name and Command instance (working in both standard and chain=True groups).",
+   "If multiple visible commands match, raises NoSuchCommand(cmd_name, message=..., ctx=ctx) whose message contains 'ambiguous' and all matching command names sorted alphabetically; if zero match, falls back to the standard NoSuchCommand with difflib possibilities."
+  ],
+  "files": [
+   "src/click/core.py"
+  ]
+ },
+ {
+  "id": "completion-command-factory",
+  "category": "shell-completion",
+  "title": "make_completion_command subcommand builder",
+  "summary": "Provides a make_completion_command helper that builds a Click Command emitting the shell completion script for a target CLI. Supports all registered shells (including custom shells added via add_completion_class) and optional automatic shell detection from $SHELL.",
+  "public_api": [
+   "click.shell_completion.make_completion_command(cli: Command, name: str = 'completion', complete_var: str | None = None, prog_name: str | None = None, help: str | None = None) -> Command"
+  ],
+  "rules": [
+   "Returns a Command named name (default 'completion') accepting an optional 'shell' Argument (required=False).",
+   "If 'shell' is omitted, inspects os.environ.get('SHELL', '') and takes os.path.basename(...); if empty or not registered in _available_shells, raises UsageError with a message listing available shells.",
+   "If 'shell' is provided and not registered in _available_shells, raises BadParameter with ctx=ctx, param=param listing available shells; shell completion on the 'shell' argument dynamically returns CompletionItem entries from _available_shells matching incomplete.",
+   "Resolves prog_name to explicit prog_name or ctx.find_root().info_name or cli.name or 'cli', and complete_var to explicit complete_var or f\"_{resolved_prog.replace('-', '_').replace('.', '_').upper()}_COMPLETE\", then writes comp_cls(cli, {}, resolved_prog, resolved_complete_var).source() to stdout via echo(..., nl=False)."
+  ],
+  "files": [
+   "src/click/shell_completion.py"
+  ]
+ },
+ {
+  "id": "envvar-file-secret-resolution",
+  "category": "env-config",
+  "title": "Secret-file environment variable resolution (VAR_FILE)",
+  "summary": "Adds envvar_file on Parameter and envvar_file_suffix on Context to read parameter values from files pointed to by <VAR>_FILE environment variables. Matches the common container/12-factor secret pattern while integrating cleanly with Click's ParameterSource and error reporting.",
+  "public_api": [
+   "Parameter(..., envvar_file: bool | str | cabc.Sequence[str] = False)",
+   "Option(..., envvar_file: bool | str | cabc.Sequence[str] = False)",
+   "Argument(..., envvar_file: bool | str | cabc.Sequence[str] = False)",
+   "Context(..., envvar_file_suffix: str | None = None)"
+  ],
+  "rules": [
+   "Context.envvar_file_suffix defaults to None and is inherited from parent.envvar_file_suffix when None in child contexts.",
+   "In Parameter.resolve_envvar_value and Option.resolve_envvar_value, direct envvar(s) (explicit envvar and auto_envvar_prefix) are checked first and take precedence if non-empty.",
+   "If no direct envvar is non-empty, file envvar names are resolved: if envvar_file is a str or sequence of str, those variable names are checked; if envvar_file is True or ctx.envvar_file_suffix is not None, each candidate direct envvar name gets suffix = (ctx.envvar_file_suffix or '_FILE') appended.",
+   "For the first file envvar whose os.environ value is non-empty, opens and reads the file as UTF-8, stripping trailing '\\r\\n' via rstrip('\\r\\n'); if opening/reading/decoding fails (OSError or UnicodeDecodeError), raises BadParameter(message, ctx=ctx, param=self) naming the envvar and filepath.",
+   "If the stripped file content is empty '', it is treated as unset (continuing to subsequent candidates or returning None). Resolved values set ParameterSource.ENVIRONMENT."
+  ],
+  "files": [
+   "src/click/core.py"
+  ]
+ },
+ {
+  "id": "style-hex-colors-and-text-style",
+  "category": "terminal-ui",
+  "title": "Hex colors in style/secho and composable TextStyle",
+  "summary": "Extends click.style and click.secho to accept '#RGB' and '#RRGGBB' hex color strings, and introduces a reusable, composable TextStyle class. CLI authors can define semantic theme styles once, validate colors upfront, and merge styles with the '|' operator.",
+  "public_api": [
+   "click.TextStyle",
+   "click.termui.TextStyle(fg=None, bg=None, bold=None, dim=None, underline=None, overline=None, italic=None, blink=None, reverse=None, strikethrough=None, reset=True)",
+   "TextStyle.__call__(self, text: t.Any) -> str",
+   "TextStyle.echo(self, message: t.Any = None, file: t.IO[t.Any] | None = None, nl: bool = True, err: bool = False, color: bool | None = None) -> None",
+   "TextStyle.__or__(self, other: TextStyle) -> TextStyle"
+  ],
+  "rules": [
+   "_interpret_color accepts case-insensitive '#RGB' (expanding each nibble, e.g. '#f80' -> '#ff8800') and '#RRGGBB' strings, converting them to 24-bit ANSI sequences '38;2;r;g;b' (or '48;2;r;g;b' with offset=10); invalid '#'-prefixed strings raise ValueError.",
+   "TextStyle.__init__ validates fg and bg eagerly via _interpret_color when non-None, raising ValueError immediately for invalid colors.",
+   "Calling style_obj(text) delegates to click.style(text, ...); style_obj.echo(...) delegates to click.secho(...) with the configured style attributes.",
+   "Combining style_a | style_b returns a new TextStyle where any non-None attribute on style_b overrides style_a (and reset takes style_b.reset); combining with a non-TextStyle returns NotImplemented (raising TypeError)."
+  ],
+  "files": [
+   "src/click/termui.py",
+   "src/click/__init__.py"
+  ]
+ },
+ {
+  "id": "result-assertions-and-json",
+  "category": "testing-utils",
+  "title": "Diagnostic assertion, ANSI-free, and JSON helpers on Result",
+  "summary": "Adds plain_output/plain_stdout/plain_stderr properties, a json() parser method, and a fluent assert_exit_code() helper on click.testing.Result. Test suites get rich failure diagnostics including captured streams and exception tracebacks instead of bare exit-code mismatches.",
+  "public_api": [
+   "Result.plain_output: str",
+   "Result.plain_stdout: str",
+   "Result.plain_stderr: str",
+   "Result.json(self, stream: t.Literal['stdout', 'stderr', 'output'] = 'stdout') -> t.Any",
+   "Result.assert_exit_code(self, expected: int = 0, *, stdout_contains: str | cabc.Sequence[str] | None = None, stderr_contains: str | cabc.Sequence[str] | None = None, output_contains: str | cabc.Sequence[str] | None = None, strip_ansi: bool = False) -> Self"
+  ],
+  "rules": [
+   "plain_output, plain_stdout, and plain_stderr return strip_ansi(...) applied to self.output, self.stdout, and self.stderr respectively.",
+   "Result.json(stream='stdout') validates stream is in {'stdout', 'stderr', 'output'} (else raises ValueError) and parses the chosen stream with json.loads; invalid JSON raises ValueError whose message includes the stream name and output excerpt.",
+   "Result.assert_exit_code checks self.exit_code == expected and verifies all substring constraints in stdout_contains, stderr_contains, and output_contains (each accepting a str or sequence of str; comparing against plain_* when strip_ansi=True).",
+   "On any mismatch, assert_exit_code raises AssertionError whose message includes expected vs actual exit_code, the failing check, stdout/stderr excerpts, and traceback.format_exception(*self.exc_info) when exc_info is present; on success, returns self."
+  ],
+  "files": [
+   "src/click/testing.py"
+  ]
+ },
+ {
+  "id": "delimited-list-param-type",
+  "category": "parameter-type",
+  "title": "DelimitedList parameter type with typed item conversion",
+  "summary": "Adds a DelimitedList ParamType that splits a delimited string like '1, 2, 3' into a typed list of elements with optional trimming, uniqueness checks, item count bounds, and prefix-preserving shell completion. Solves the common CLI need for comma-separated option values without abusing multiple=True.",
+  "public_api": [
+   "click.DelimitedList",
+   "click.types.DelimitedList(item_type: type[_ValueT_co] | ParamType[_ValueT_co] | None = None, separator: str = ',', strip: bool = True, allow_empty: bool = False, unique: bool = False, min_items: int | None = None, max_items: int | None = None)",
+   "DelimitedList.convert(self, value: str | cabc.Sequence[t.Any], param: Parameter | None, ctx: Context | None) -> list[_ValueT_co]",
+   "DelimitedList.shell_complete(self, ctx: Context, param: Parameter, incomplete: str) -> list[CompletionItem]",
+   "DelimitedList.to_info_dict(self) -> dict[str, t.Any]"
+  ],
+  "rules": [
+   "DelimitedList.__init__ validates separator != '', min_items >= 0 if set, max_items >= 0 if set, and min_items <= max_items when both are set, raising ValueError otherwise; converts item_type with convert_type.",
+   "When convert receives '': returns [] if allow_empty=True (still checked against min_items), or fails with BadParameter if allow_empty=False.",
+   "Splits str inputs on separator (stripping whitespace from each segment when strip=True); also accepts pre-parsed list/tuple inputs. Empty segments inside non-empty input (e.g. 'a,,b') fail with BadParameter when allow_empty=False.",
+   "Converts each item via self.item_type(item, param, ctx); when unique=True, fails with BadParameter if two converted items compare equal; enforces min_items and max_items bounds with BadParameter.",
+   "shell_complete splits incomplete on the last separator, calls self.item_type.shell_complete(ctx, param, tail), prefixes each CompletionItem.value with the leading segments plus separator, preserves type and help, and excludes already-present items when unique=True."
+  ],
+  "files": [
+   "src/click/types.py",
+   "src/click/__init__.py"
+  ]
+ },
+ {
+  "id": "option-multiple-bounds",
+  "category": "option-rules",
+  "title": "Occurrence count bounds for multiple=True options",
+  "summary": "Adds min_multiple and max_multiple parameters to Option to enforce minimum and maximum repetition counts on options with multiple=True. Works uniformly across command-line flags, environment variables, default_map entries, and defaults.",
+  "public_api": [
+   "Option(..., min_multiple: int | None = None, max_multiple: int | None = None)",
+   "Option.min_multiple: int | None",
+   "Option.max_multiple: int | None"
+  ],
+  "rules": [
+   "Option._validate raises TypeError if min_multiple is not None or max_multiple is not None while self.multiple is False.",
+   "Option._validate raises ValueError if min_multiple < 0, max_multiple < 0, or (min_multiple is not None and max_multiple is not None and min_multiple > max_multiple).",
+   "In Option.process_value (skipped when ctx.resilient_parsing is True), after type_cast_value produces the tuple of values, checks len(value) < self.min_multiple and len(value) > self.max_multiple; violations raise BadParameter(message, ctx=ctx, param=self) stating the expected bound and received count.",
+   "If required=True and no values are given, MissingParameter continues to take precedence when value_is_missing(value) is True; if required=False and min_multiple >= 1 with no values provided, BadParameter is raised."
+  ],
+  "files": [
+   "src/click/core.py"
+  ]
+ },
+ {
+  "id": "help-formatter-write-table",
+  "category": "help-output",
+  "title": "Multi-column ANSI-aware write_table on HelpFormatter",
+  "summary": "Adds a write_table method to HelpFormatter that renders arbitrary N-column tables with optional headers, underline rules, per-column alignment, and ANSI-safe column measurement. Complements write_dl (which is restricted to two columns) for custom help and status output.",
+  "public_api": [
+   "HelpFormatter.write_table(self, rows: cabc.Iterable[cabc.Sequence[str]], headers: cabc.Sequence[str] | None = None, col_spacing: int = 2, align: cabc.Sequence[t.Literal['left', 'right', 'center']] | None = None, header_underline: str | None = '-') -> None"
+  ],
+  "rules": [
+   "Validates col_spacing >= 1 (else ValueError) and every entry in align is in {'left', 'right', 'center'} (else ValueError).",
+   "Materializes rows and determines column count from headers (if given) and max row length; if headers or align is given with length != column count (when column count > 0), raises ValueError.",
+   "Measures each column's visible width using term_len across headers and padded rows (missing cells in shorter rows are treated as ''), respecting self.current_indent.",
+   "If headers is provided, writes the aligned header line, and if header_underline is non-empty, writes an underline row using header_underline[0] repeated to each column's width; each emitted line strips trailing spaces and ends with '\\n'.",
+   "If both rows and headers are empty, writes nothing to the buffer."
+  ],
+  "files": [
+   "src/click/formatting.py"
+  ]
+ },
+ {
+  "id": "group-lazy-commands",
+  "category": "command-structure",
+  "title": "Deferred lazy subcommand loading on Group",
+  "summary": "Adds lazy_subcommands and Group.add_lazy_command so large CLIs can register subcommands by 'module:attr' import path without importing heavy subcommand modules at startup or during --help. Modules are imported and validated only when the specific subcommand is actually resolved.",
+  "public_api": [
+   "Group(..., lazy_subcommands: cabc.Mapping[str, str] | None = None)",
+   "Group.add_lazy_command(self, name: str, import_path: str, short_help: str | None = None, hidden: bool = False) -> None"
+  ],
+  "rules": [
+   "add_lazy_command validates name is non-empty and import_path contains ':' with non-empty module and attribute segments (else raises ValueError); raises ValueError if name is already registered in self.commands or lazy subcommands.",
+   "Group.list_commands(ctx) returns sorted canonical names including both eager and lazy subcommands without importing any lazy modules.",
+   "Group.format_commands(ctx, formatter) renders non-hidden lazy subcommands using their stored short_help (or '' if None) without importing their modules.",
+   "Group.get_command(ctx, cmd_name) checks self.commands first, then imports the lazy module via importlib.import_module, traverses dotted attr_name, verifies the result is a Command instance (else raises TypeError), checks _check_nested_chain(self, cmd_name, cmd), caches it in self.commands[cmd_name], and returns it."
+  ],
+  "files": [
+   "src/click/core.py"
+  ]
+ },
+ {
+  "id": "static-completion-script-generator",
+  "category": "shell-completion",
+  "title": "Static shell completion script generator",
+  "summary": "Adds generate_static_completion to emit standalone Bash, Zsh, or Fish completion scripts directly from a Click Command or Group tree without invoking Python at TAB-press time. Eliminates interpreter startup latency for static CLI command, option, Choice, and path completions.",
+  "public_api": [
+   "click.shell_completion.generate_static_completion(cli: Command, shell: t.Literal['bash', 'zsh', 'fish'], prog_name: str | None = None) -> str"
+  ],
+  "rules": [
+   "Validates shell is one of {'bash', 'zsh', 'fish'}, raising ValueError for unsupported shells; resolves prog_name to cli.name or 'cli' when None.",
+   "Traverses the Command/Group hierarchy using Context and ctx._make_sub_context, skipping hidden=True commands and hidden=True options.",
+   "Includes all option spellings (opts and secondary_opts), option/command help text (properly escaped for the target shell), Choice values for Choice-typed parameters, and file/dir completion directives for File and Path parameters.",
+   "Emits a complete standalone script for the requested shell (Bash 'complete -F ... <prog>', Zsh '#compdef <prog>' with _arguments/_describe, or Fish 'complete -c <prog> ...' rules) containing no runtime _COMPLETE Python callback."
+  ],
+  "files": [
+   "src/click/shell_completion.py"
+  ]
+ },
+ {
+  "id": "validate-default-map",
+  "category": "env-config",
+  "title": "Strict default_map key validation on Context",
+  "summary": "Adds a validate_default_map flag on Context (and context_settings) to catch typos or stale keys in default_map dictionaries with close-match suggestions. Prevents silent configuration mistakes when loading defaults from external dictionaries or config files.",
+  "public_api": [
+   "Context(..., validate_default_map: bool | None = None)",
+   "Context.validate_default_map: bool"
+  ],
+  "rules": [
+   "Context.__init__ resolves validate_default_map from parent.validate_default_map when None, defaulting to False at the root context.",
+   "When ctx.validate_default_map is True and ctx.default_map is not None, Command.parse_args validates keys of ctx.default_map before consuming parameter values.",
+   "Valid keys at the current command level are {p.name for p in self.get_params(ctx) if p.name and p.name != _HELP_OPTION_STORAGE_NAME} plus (when isinstance(self, Group)) set(self.list_commands(ctx)).",
+   "If any key in ctx.default_map is unknown, raises UsageError(message, ctx=ctx) naming the unknown key(s) and appending difflib.get_close_matches suggestions when matches exist; if a key matches a Group subcommand and its value is neither None nor a Mapping, raises UsageError(message, ctx=ctx)."
+  ],
+  "files": [
+   "src/click/core.py"
+  ]
+ },
+ {
+  "id": "progressbar-write-and-set-label",
+  "category": "terminal-ui",
+  "title": "ProgressBar.write logging and live set_label updates",
+  "summary": "Adds ProgressBar.write and ProgressBar.set_label methods so long-running CLI tasks can emit status messages above an active progress bar or update its label dynamically without corrupting terminal output. Works cleanly in both TTY and non-TTY modes.",
+  "public_api": [
+   "ProgressBar.write(self, message: object = None, color: bool | None = None) -> None",
+   "ProgressBar.set_label(self, label: str | None) -> None"
+  ],
+  "rules": [
+   "ProgressBar.write does nothing when self.hidden is True.",
+   "When self._is_atty is False, ProgressBar.write prints message via echo(message, file=self.file, color=self.color if color is None else color) without re-printing self.label.",
+   "When self._is_atty is True, ProgressBar.write clears the current bar line ('\\r' + spaces of length self.max_width or 0 + '\\r'), writes message via echo(..., file=self.file, color=...), resets self._last_line = None and self.max_width = None, and if self.entered and not self.finished calls self.render_progress().",
+   "ProgressBar.set_label(label) sets self.label = label or '' and, when self.entered and not self.hidden and self._is_atty, immediately calls self.render_progress()."
+  ],
+  "files": [
+   "src/click/_termui_impl.py"
+  ]
+ },
+ {
+  "id": "cli-runner-completion-helpers",
+  "category": "testing-utils",
+  "title": "First-class shell completion test helpers on CliRunner",
+  "summary": "Adds CliRunner.complete and CliRunner.invoke_completion so tests can query completion items directly or run end-to-end shell completion scripts without manually constructing COMP_WORDS, COMP_CWORD, and _PROG_COMPLETE environment variables.",
+  "public_api": [
+   "CliRunner.complete(self, cli: Command, args: str | cabc.Sequence[str] = (), incomplete: str = '', *, prog_name: str | None = None, env: cabc.Mapping[str, str | None] | None = None, **extra: t.Any) -> list[CompletionItem[str]]",
+   "CliRunner.invoke_completion(self, cli: Command, shell: str, words: str | cabc.Sequence[str] = (), incomplete: str = '', *, prog_name: str | None = None, env: cabc.Mapping[str, str | None] | None = None, **extra: t.Any) -> Result"
+  ],
+  "rules": [
+   "CliRunner.complete splits args with shlex.split when given as a str, enters self.isolation(env=env), constructs ShellComplete(cli, extra, resolved_prog, complete_var), and returns comp.get_completions(args_list, incomplete).",
+   "CliRunner.invoke_completion validates get_completion_class(shell) is not None, raising ValueError for unknown shells.",
+   "invoke_completion builds complete_var = f\"_{resolved_prog.replace('-', '_').replace('.', '_').upper()}_COMPLETE\" and sets complete_var = f'{shell}_complete', plus shell-specific COMP_WORDS and COMP_CWORD (for 'fish': COMP_WORDS joins words + incomplete and COMP_CWORD=incomplete; for other shells: COMP_WORDS joins [resolved_prog, *words, incomplete] and COMP_CWORD=str(1 + len(words))).",
+   "invoke_completion merges runner/user env overrides cleanly and invokes self.invoke(cli, env=merged_env, prog_name=resolved_prog, **extra), returning the Result."
+  ],
+  "files": [
+   "src/click/testing.py"
+  ]
+ },
+ {
+  "id": "regex-param-type",
+  "category": "parameter-type",
+  "title": "Regex validation and capture ParamType",
+  "summary": "Adds a Regex ParamType that validates parameter values against a regular expression, optionally using search vs fullmatch and extracting a specific capture group. Replaces boilerplate regex callbacks with declarative validation, custom error messages, and introspection metadata.",
+  "public_api": [
+   "click.Regex",
+   "click.types.Regex(pattern: str | re.Pattern[str], flags: int = 0, fullmatch: bool = True, group: int | str | None = None, error_message: str | None = None) -> ParamType[str]",
+   "Regex.convert(self, value: str, param: Parameter | None, ctx: Context | None) -> str",
+   "Regex.to_info_dict(self) -> dict[str, t.Any]"
+  ],
+  "rules": [
+   "Regex.__init__ raises ValueError if pattern is already a re.Pattern and flags != 0; compiles str patterns with re.compile(pattern, flags) (propagating re.error on invalid regex).",
+   "If group is not None, validates at init that int groups satisfy 0 <= group <= self.pattern.groups and str groups exist in self.pattern.groupindex, raising ValueError otherwise. Regex.name is 'regex'.",
+   "to_info_dict returns {'param_type': 'Regex', 'name': 'regex', 'pattern': self.pattern.pattern, 'flags': self.pattern.flags, 'fullmatch': self.fullmatch, 'group': self.group}.",
+   "convert rejects non-str values with BadParameter, runs self.pattern.fullmatch(value) if fullmatch else self.pattern.search(value), and on no match fails with BadParameter using error_message.format(value=value, pattern=self.pattern.pattern) if provided or f\"{value!r} does not match pattern {self.pattern.pattern!r}.\".",
+   "When group is None returns match.group(0); when group is set returns match.group(group), failing with BadParameter if the capture group matched None."
+  ],
+  "files": [
+   "src/click/types.py",
+   "src/click/__init__.py"
+  ]
+ },
+ {
+  "id": "parameter-default-factory",
+  "category": "option-rules",
+  "title": "Context-aware default_factory on Parameter",
+  "summary": "Adds a default_factory(ctx) callback on Parameter, Option, and Argument so default values can depend on the active Context, ctx.obj, or previously parsed parameters. Unlike Parameter.default callables (which take no arguments), default_factory receives the Context during parameter resolution.",
+  "public_api": [
+   "Parameter(..., default_factory: t.Callable[[Context], t.Any] | None = None)",
+   "Option(..., default_factory: t.Callable[[Context], t.Any] | None = None)",
+   "Argument(..., default_factory: t.Callable[[Context], t.Any] | None = None)",
+   "Parameter.default_factory: t.Callable[[Context], t.Any] | None"
+  ],
+  "rules": [
+   "Parameter.__init__ raises ValueError if both default is not UNSET and default_factory is not None, and raises TypeError if default_factory is not None and not callable(default_factory).",
+   "Parameter.to_info_dict() omits 'default_factory' when None.",
+   "Parameter.get_default(ctx, call=True) checks ctx.lookup_default first; when absent from default_map and self.default_factory is not None, returns self.default_factory(ctx) if call=True or self.default_factory if call=False.",
+   "During Command.parse_args, parameters are processed via iter_params_for_processing so later parameters' default_factory(ctx) sees earlier parameters already stored in ctx.params; if CLI, envvar, or default_map provides a value, default_factory is not invoked.",
+   "Option.get_help_extra displays '(dynamic)' when show_default is enabled and default_factory is set, without invoking default_factory(ctx)."
+  ],
+  "files": [
+   "src/click/core.py"
+  ]
+ },
+ {
+  "id": "usage-show-required-options",
+  "category": "help-output",
+  "title": "Show required options explicitly in Usage line",
+  "summary": "Adds a show_required_options_in_usage flag on Command so required options are surfaced directly in the Usage line (e.g. '--host TEXT') before positional arguments. Helps users see mandatory flags immediately while keeping '[OPTIONS]' intact whenever optional flags exist.",
+  "public_api": [
+   "Command(..., show_required_options_in_usage: bool = False)",
+   "Group(..., show_required_options_in_usage: bool = False)",
+   "Command.show_required_options_in_usage: bool"
+  ],
+  "rules": [
+   "When show_required_options_in_usage=False (default), Command.collect_usage_pieces behaves identically to existing Click.",
+   "When show_required_options_in_usage=True, each non-hidden Option with required=True contributes a usage piece before positional arguments: for flags (is_flag=True), the longest option string in param.opts (first on tie); for value-taking options, f'{opt} {param.make_metavar(ctx)}'.",
+   "self.options_metavar (default '[OPTIONS]') is included when at least one non-hidden Option with required=False exists (including the automatic --help option when add_help_option=True), and omitted only if no non-hidden optional options exist."
+  ],
+  "files": [
+   "src/click/core.py"
+  ]
+ },
+ {
+  "id": "command-collection-prefixes-and-conflict",
+  "category": "command-structure",
+  "title": "Source prefixes and conflict policies on CommandCollection",
+  "summary": "Adds a prefix option to CommandCollection.add_source and an on_conflict policy ('first', 'last', 'error') on CommandCollection. Large CLIs composing commands from multiple plugin Groups can namespace subcommands cleanly or catch accidental name collisions instead of silently shadowing commands.",
+  "public_api": [
+   "CommandCollection(..., on_conflict: t.Literal['first', 'last', 'error'] = 'first')",
+   "CommandCollection.add_source(self, group: Group, *, prefix: str | None = None) -> None",
+   "CommandCollection.on_conflict: t.Literal['first', 'last', 'error']"
+  ],
+  "rules": [
+   "CommandCollection.__init__ validates on_conflict is in {'first', 'last', 'error'}, raising ValueError otherwise.",
+   "add_source(group, prefix=...) records an optional string prefix for that source; when prefix is non-empty, every command name from group is exported as f'{prefix}{cmd_name}' in list_commands, get_command, format_commands, shell_complete, and to_info_dict.",
+   "When on_conflict='first' (default), self.commands takes precedence, followed by the earliest source defining the exported name.",
+   "When on_conflict='last', later sources override earlier sources (and sources override self.commands); when on_conflict='error', colliding exported command names across self.commands and sources raise ValueError in __init__ and add_source (and in list_commands/get_command if sources were mutated directly)."
+  ],
+  "files": [
+   "src/click/core.py"
+  ]
+ },
+ {
+  "id": "tuple-slot-aware-completion",
+  "category": "shell-completion",
+  "title": "Slot-aware shell completion for Tuple parameters",
+  "summary": "Implements Tuple.shell_complete and multi-value slot tracking in click.shell_completion so options and arguments using Tuple((type1, type2, ...)) complete each positional item according to its corresponding inner ParamType. For example, '--pair a <TAB>' completes using the second tuple element's type.",
+  "public_api": [
+   "Tuple.shell_complete(self, ctx: Context, param: Parameter, incomplete: str) -> list[CompletionItem]"
+  ],
+  "rules": [
+   "In click.shell_completion._resolve_incomplete, when resolving an incomplete Option with nargs > 1 or an incomplete Argument with nargs > 1, computes the 0-based value slot index from the already-supplied tokens for that parameter and stores it on ctx for Tuple.shell_complete.",
+   "Tuple.shell_complete reads the active slot index from ctx (defaulting to 0 if called directly without slot metadata); if 0 <= slot < len(self.types), delegates to self.types[slot].shell_complete(ctx, param, incomplete) and returns its result.",
+   "If len(self.types) == 0 or slot >= len(self.types), returns [].",
+   "Works identically for Tuple-typed Options (e.g. --pair a <TAB> -> slot 1) and Tuple-typed Arguments (e.g. cli a <TAB> -> slot 1), including nested Choices, Paths, and custom ParamTypes."
+  ],
+  "files": [
+   "src/click/types.py",
+   "src/click/shell_completion.py"
+  ]
+ },
+ {
+  "id": "option-merge-sources",
+  "category": "env-config",
+  "title": "Additive source merging for multiple=True options",
+  "summary": "Adds a merge_sources flag to Option (when multiple=True) that accumulates values across default_map, environment variables, and command-line flags rather than letting higher-precedence sources completely overwrite lower ones. Ideal for repeatable flags like --exclude, --tag, or --plugin.",
+  "public_api": [
+   "Option(..., merge_sources: bool = False)",
+   "Option.merge_sources: bool"
+  ],
+  "rules": [
+   "Option._validate raises TypeError if merge_sources=True and self.multiple is False.",
+   "When merge_sources=False (default), Option.consume_value preserves standard replacement precedence (COMMANDLINE > ENVIRONMENT > DEFAULT_MAP > DEFAULT).",
+   "When merge_sources=True, Option.consume_value collects items from default_map (splitting str values via split_envvar_value and batching by nargs when nargs != 1), then envvar (via value_from_envvar), then commandline (opts), concatenating them in order [*default_map_items, *env_items, *cli_items].",
+   "If none of default_map, envvar, or commandline contributed values, falls back to self.get_default(ctx). Recorded ParameterSource on ctx is the highest-precedence contributing source (COMMANDLINE < ENVIRONMENT < DEFAULT_MAP < DEFAULT)."
+  ],
+  "files": [
+   "src/click/core.py"
+  ]
+ },
+ {
+  "id": "progressbar-unit-formatting",
+  "category": "terminal-ui",
+  "title": "Unit and SI/IEC scaling in ProgressBar",
+  "summary": "Adds unit, unit_scale, and unit_divisor parameters to click.progressbar and ProgressBar so byte transfers or large item counts display readable scaled counters (e.g. '512 B/1.5 KiB') in format_pos(). Formatting is purely deterministic with no dependency on wall-clock timing.",
+  "public_api": [
+   "click.progressbar(..., unit: str = '', unit_scale: bool = False, unit_divisor: int = 1000)",
+   "ProgressBar(..., unit: str = '', unit_scale: bool = False, unit_divisor: int = 1000)",
+   "ProgressBar.format_pos(self) -> str"
+  ],
+  "rules": [
+   "ProgressBar.__init__ raises ValueError if unit_divisor <= 0.",
+   "When unit == '' and unit_scale is False (default), ProgressBar.format_pos() returns the exact existing format ('pos/length' or 'pos').",
+   "When unit_scale is False and unit != '', format_pos() returns f'{self.pos}/{self.length} {self.unit}' when length is not None, or f'{self.pos} {self.unit}' when length is None.",
+   "When unit_scale is True, each value v is scaled by dividing repeatedly by unit_divisor through prefixes ('', 'Ki', 'Mi', 'Gi', 'Ti', 'Pi') if unit_divisor == 1024 else ('', 'K', 'M', 'G', 'T', 'P'); values < unit_divisor format as f'{v} {unit}'.strip(), and scaled values format as f'{scaled:.1f} {prefix}{unit}'.strip(), joined as f'{pos_str}/{len_str}' when length is not None."
+  ],
+  "files": [
+   "src/click/termui.py",
+   "src/click/_termui_impl.py"
+  ]
+ },
+ {
+  "id": "cli-runner-clear-env-and-cwd",
+  "category": "testing-utils",
+  "title": "Full environment clearing and CWD switching in CliRunner",
+  "summary": "Adds clear_env and cwd parameters to CliRunner, CliRunner.isolation, and CliRunner.invoke so tests can run commands in a clean environment free of host envvar leakage and in an explicit working directory (such as pytest's tmp_path) with guaranteed restoration on exit.",
+  "public_api": [
+   "CliRunner(..., clear_env: bool = False, cwd: str | os.PathLike[str] | None = None)",
+   "CliRunner.isolation(..., clear_env: bool | None = None, cwd: str | os.PathLike[str] | None = None)",
+   "CliRunner.invoke(..., clear_env: bool | None = None, cwd: str | os.PathLike[str] | None = None)"
+  ],
+  "rules": [
+   "isolation and invoke inherit self.clear_env and self.cwd when their arguments are None, and override them for the duration of the call when explicitly provided.",
+   "When effective clear_env is True, snapshots the entire os.environ mapping, clears os.environ, and populates only entries from self.make_env(env) whose value is not None; restores the exact os.environ snapshot in finally even if an exception occurs.",
+   "When effective clear_env is False (default), retains existing behavior of only updating/removing keys present in self.make_env(env).",
+   "When effective cwd is not None, saves os.getcwd() and calls os.chdir(cwd) before yielding/invoking (allowing FileNotFoundError/NotADirectoryError to propagate if invalid), and always restores the saved directory via os.chdir in finally."
+  ],
+  "files": [
+   "src/click/testing.py"
+  ]
+ }
+]

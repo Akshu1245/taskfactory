@@ -1,0 +1,23 @@
+{
+ "task": "click-regex-param-type",
+ "nop": 0.0,
+ "oracle": 1.0,
+ "valid": true,
+ "nop_details": {
+  "install": "ok",
+  "reward": 0.0,
+  "feature_passed": 0,
+  "feature_total": 34,
+  "regression_failed": [],
+  "regression_total": 2434
+ },
+ "oracle_details": {
+  "install": "ok",
+  "reward": 1.0,
+  "feature_passed": 34,
+  "feature_total": 34,
+  "regression_failed": [],
+  "regression_total": 2434
+ },
+ "exceptions": []
+}

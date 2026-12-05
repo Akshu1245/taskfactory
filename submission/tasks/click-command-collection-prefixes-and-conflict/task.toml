@@ -1,0 +1,35 @@
+schema_version = "1.4"
+artifacts = [{ source = "/app", exclude = ["__pycache__", "*.pyc", ".pytest_cache"] }]
+
+[task]
+name = "taskfactory/click-command-collection-prefixes-and-conflict"
+version = "1.0.0"
+description = "Source prefixes and conflict policies on CommandCollection"
+authors = [{ name = "K S Akshay" }]
+keywords = ["feature-development", "taskfactory"]
+
+[metadata]
+repo = "https://github.com/pallets/click.git"
+base_commit = "cf19179e8e2fd54c601378cec9e0d21bb12b6fb1"
+license = "BSD-3-Clause"
+category = "command-structure"
+generator = "taskfactory featuregen"
+src_dir = "src/click"
+implementer = "agy"
+test_author = "agy"
+mutants_killed = 11
+mutants_generated = 16
+g7 = "pass"
+adversarial_tried = 4
+adversarial_passed_hidden_tests = 0
+
+[verifier]
+timeout_sec = 900.0
+environment_mode = "separate"
+
+[agent]
+timeout_sec = 1800.0
+
+[environment]
+build_timeout_sec = 900.0
+os = "linux"
