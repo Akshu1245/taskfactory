@@ -171,6 +171,7 @@ def main(argv=None, steps=None) -> int:
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--workdir", default=str(ROOT / ".run"))
     ap.add_argument("--implementer", default="claude"); ap.add_argument("--tester")
+    ap.add_argument("--ideator", default="claude")
     ap.add_argument("--adversary"); ap.add_argument("--ideas", type=int, default=15)
     ap.add_argument("--adversaries", type=int, default=4)
     ap.add_argument("--skip-setup", action="store_true", help="reuse the existing venv as is")
@@ -222,7 +223,7 @@ def _main_body(a, st, py, me, work: Path, out: Path, dash) -> int:
 
     gen = [*me, "tf.featuregen", "run", "--repo", CFG, "--checkout", work / "click", "--python", vpy,
            "--out", out, "--ideas", str(a.ideas), "--want", "5", "--adversaries", str(a.adversaries),
-           "--max-adversarial-pass", "0.25", "--implementer", a.implementer]
+           "--max-adversarial-pass", "0.25", "--implementer", a.implementer, "--ideator", a.ideator]
     gen += ["--tester", a.tester] if a.tester else []
     gen += ["--adversary", a.adversary] if a.adversary else []
     gen += ["--extra-ca", a.extra_ca] if a.extra_ca else []

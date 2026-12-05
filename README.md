@@ -12,11 +12,11 @@ Cursor, Aider, Grok). Rust 1.80+ only for `tfseal`. Test deps pinned in `require
   The previous verifier (v0.11.0) scored the pytest-shadow cheat 1.0
   (`evidence/cheat_matrix_old_verifier_v0.11.0.json`); TECHNICAL.md item 7 has the fix and the
   residual risk.
-- **Task results (measured on Windows 11 + Docker Desktop 29.10.1 + Harbor 0.25.0):**
-  - **5 / 5** exported tasks pass official `harbor run` **`nop = 0.0`** and **`oracle = 1.0`** (`click-byte-size-param-type`, `click-context-env-mapping`, `click-option-conflicts-with`, `click-prompt-max-attempts`, `click-tuple-positional-completion`).
-  - **5 / 5 `fair`** in independent cross-vendor fairness review (`agy`), **40 / 42** reference mutants caught (G6), **20 / 20** adversarial wrong solutions rejected (G7, `4/4` per task), and **2330 / 2357 (98.9%)** regression tests retained in Harbor containers.
-  - **Cross-vendor calibration (`claude` + `agy`, `k=1`):** `byte-size-param-type` (`0.5`, `medium`), `prompt-max-attempts` (`0.5`, `medium`), `context-env-mapping` (`1.0`, `easy`), `tuple-positional-completion` (`1.0`, `easy`), `option-conflicts-with` (`0.0`); `memorisation_flag = False` on all 5.
-  - **Tamper-evident seal (`tfseal`):** **1027 files** sealed (`OK: seal verified`, `OK: receipt chain verified`), public key in `SUBMISSION.md`.
+- **Task results (submitted run, measured in a Linux Docker sandbox with Harbor 0.25.0; every number is in `.run2/out/RESULTS.md`):**
+  - **5 / 5** exported tasks pass official `harbor run` **`nop = 0.0`** and **`oracle = 1.0`** (`click-command-collection-prefixes-and-conflict`, `click-envvar-file-secret-resolution`, `click-help-formatter-write-table`, `click-option-multiple-bounds`, `click-regex-param-type`), one per behaviour category.
+  - **59 / 74** reference mutants caught (G6), **20 / 20** adversarial wrong solutions rejected (G7, `4/4` per task), and **2434 / 2434** regression tests retained in the Harbor containers.
+  - Receipts: **207 / 207** verify (`python3 -m tf.cli receipts --file .run2/out/receipts.jsonl`).
+  - Not run on this set: cross-vendor fairness review, solve-rate calibration, the `tfseal` file seal. Earlier numbers for those described a previous set and were removed.
   - **Live visual dashboard:** `python -m tf.dashboard --out .run/out` (auto-started on `http://127.0.0.1:8765` by `tf.run_factory`, auto-refreshing every 2s).
   - Full tables and receipts are generated automatically into `RESULTS.md`, `TECHNICAL.md`, `SUBMISSION.md`, and `gallery.html`.
 

@@ -9,9 +9,9 @@
 ## Variation (one task per behaviour category)
 | Task | Category | Feature | Feature tests (fail-to-pass) | Regression tests | Mutants caught | Wrong solutions caught (G7) | Reference repaired | Harbor nop / oracle |
 |---|---|---|---|---|---|---|---|---|
-| click-byte-size-param-type | parameter-type | ByteSize parameter type for human-readable sizes | 141 | 2330 | 15/16 | 4/4 caught (4 attempted) | no | 0.0 / 1.0 |
-| click-context-env-mapping | env-config | Injectable environment mapping on Context | 6 | 2330 | 1/1 | 4/4 caught (4 attempted) | yes | 0.0 / 1.0 |
-| click-option-conflicts-with | option-rules | Mutually exclusive parameters with conflicts_with | 11 | 2330 | 5/6 | 4/4 caught (4 attempted) | yes | 0.0 / 1.0 |
-| click-prompt-max-attempts | terminal-ui | Limit invalid attempts in prompt and confirm | 20 | 2330 | 13/13 | 4/4 caught (4 attempted) | no | 0.0 / 1.0 |
-| click-tuple-positional-completion | shell-completion | Position-aware completion for Tuple option values | 10 | 2330 | 6/6 | 4/4 caught (4 attempted) | yes | 0.0 / 1.0 |
+| click-command-collection-prefixes-and-conflict | command-structure | Source prefixes and conflict policies on CommandCollection | 7 | 2434 | 11/16 | 4/4 caught (4 attempted) | yes | 0.0 / 1.0 |
+| click-envvar-file-secret-resolution | env-config | Secret-file environment variable resolution (VAR_FILE) | 21 | 2434 | 10/11 | 4/4 caught (4 attempted) | no | 0.0 / 1.0 |
+| click-help-formatter-write-table | help-output | Multi-column ANSI-aware write_table on HelpFormatter | 24 | 2434 | 13/16 | 4/4 caught (4 attempted) | yes | 0.0 / 1.0 |
+| click-option-multiple-bounds | option-rules | Occurrence count bounds for multiple=True options | 25 | 2434 | 12/16 | 4/4 caught (4 attempted) | yes | 0.0 / 1.0 |
+| click-regex-param-type | parameter-type | Regex validation and capture ParamType | 34 | 2434 | 13/15 | 4/4 caught (4 attempted) | no | 0.0 / 1.0 |
 <!-- VARIATION:END -->
