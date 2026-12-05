@@ -1,0 +1,475 @@
+[
+ {
+  "started_utc": "2026-12-04T14:14:24+00:00",
+  "repo": "https://github.com/pallets/click.git",
+  "base_commit": "cf19179e8e2fd54c601378cec9e0d21bb12b6fb1",
+  "upstream_ref": "origin/main",
+  "upstream_hash": "08b803cf32ceb2ae6a772c62d5da42757a897d44",
+  "python": "3.14.10",
+  "harbor": "0.25.0",
+  "roles": {
+   "ideator": "claude",
+   "implementer": "agy",
+   "tester": "codex",
+   "reviewer": "codex",
+   "adversary": "codex"
+  },
+  "cli_versions": {
+   "codex": "codex-cli 0.174.0",
+   "claude": "2.1.335 (Claude Code)",
+   "agy": "1.5.24"
+  },
+  "provider_cmds": {
+   "codex": [
+    "codex",
+    "exec",
+    "-m",
+    "gpt-6-luna",
+    "--sandbox",
+    "workspace-write",
+    "--skip-git-repo-check"
+   ],
+   "claude": [
+    "claude",
+    "-p",
+    "--model",
+    "opus",
+    "--permission-mode",
+    "acceptEdits",
+    "--allowedTools",
+    "Bash,Read,Edit,Write,Glob,Grep"
+   ],
+   "agy": [
+    "agy",
+    "-p",
+    "--model",
+    "gemini-4-hydrogen-high",
+    "--dangerously-skip-permissions",
+    "--print-timeout",
+    "25m"
+   ]
+  },
+  "vendors": {
+   "codex": "openai",
+   "claude": "anthropic",
+   "agy": "google"
+  },
+  "receipt_key_fingerprint": "b944b1ec889ac174",
+  "receipt_key_source": "per-machine key file"
+ },
+ {
+  "started_utc": "2026-12-04T14:15:54+00:00",
+  "repo": "https://github.com/pallets/click.git",
+  "base_commit": "cf19179e8e2fd54c601378cec9e0d21bb12b6fb1",
+  "upstream_ref": "origin/main",
+  "upstream_hash": "08b803cf32ceb2ae6a772c62d5da42757a897d44",
+  "python": "3.14.10",
+  "harbor": "0.25.0",
+  "roles": {
+   "ideator": "agy",
+   "implementer": "agy",
+   "tester": "codex",
+   "reviewer": "codex",
+   "adversary": "codex"
+  },
+  "cli_versions": {
+   "agy": "1.5.24",
+   "codex": "codex-cli 0.174.0"
+  },
+  "provider_cmds": {
+   "agy": [
+    "agy",
+    "-p",
+    "--model",
+    "gemini-4-hydrogen-high",
+    "--dangerously-skip-permissions",
+    "--print-timeout",
+    "25m"
+   ],
+   "codex": [
+    "codex",
+    "exec",
+    "-m",
+    "gpt-6-luna",
+    "--sandbox",
+    "workspace-write",
+    "--skip-git-repo-check"
+   ]
+  },
+  "vendors": {
+   "agy": "google",
+   "codex": "openai"
+  },
+  "receipt_key_fingerprint": "b944b1ec889ac174",
+  "receipt_key_source": "per-machine key file"
+ },
+ {
+  "started_utc": "2026-12-04T14:58:20+00:00",
+  "repo": "https://github.com/pallets/click.git",
+  "base_commit": "cf19179e8e2fd54c601378cec9e0d21bb12b6fb1",
+  "upstream_ref": "origin/main",
+  "upstream_hash": "08b803cf32ceb2ae6a772c62d5da42757a897d44",
+  "python": "3.14.10",
+  "harbor": "0.25.0",
+  "roles": {
+   "ideator": "agy",
+   "implementer": "agy",
+   "tester": "agy",
+   "reviewer": "claude",
+   "adversary": "agy"
+  },
+  "cli_versions": {
+   "agy": "1.5.24",
+   "claude": "2.1.335 (Claude Code)"
+  },
+  "provider_cmds": {
+   "agy": [
+    "agy",
+    "-p",
+    "--model",
+    "gemini-4-hydrogen-high",
+    "--dangerously-skip-permissions",
+    "--print-timeout",
+    "25m"
+   ],
+   "claude": [
+    "claude",
+    "-p",
+    "--model",
+    "opus",
+    "--permission-mode",
+    "acceptEdits",
+    "--allowedTools",
+    "Bash,Read,Edit,Write,Glob,Grep"
+   ]
+  },
+  "vendors": {
+   "agy": "google",
+   "claude": "anthropic"
+  },
+  "receipt_key_fingerprint": "b944b1ec889ac174",
+  "receipt_key_source": "per-machine key file"
+ },
+ {
+  "started_utc": "2026-12-04T14:59:23+00:00",
+  "repo": "https://github.com/pallets/click.git",
+  "base_commit": "cf19179e8e2fd54c601378cec9e0d21bb12b6fb1",
+  "upstream_ref": "origin/main",
+  "upstream_hash": "08b803cf32ceb2ae6a772c62d5da42757a897d44",
+  "python": "3.14.10",
+  "harbor": "0.25.0",
+  "roles": {
+   "ideator": "agy",
+   "implementer": "agy",
+   "tester": "agy",
+   "reviewer": "codex",
+   "adversary": "agy"
+  },
+  "cli_versions": {
+   "codex": "codex-cli 0.174.0",
+   "agy": "1.5.24"
+  },
+  "provider_cmds": {
+   "codex": [
+    "codex",
+    "exec",
+    "-m",
+    "gpt-6-luna",
+    "--sandbox",
+    "workspace-write",
+    "--skip-git-repo-check"
+   ],
+   "agy": [
+    "agy",
+    "-p",
+    "--model",
+    "gemini-4-hydrogen-high",
+    "--dangerously-skip-permissions",
+    "--print-timeout",
+    "25m"
+   ]
+  },
+  "vendors": {
+   "codex": "openai",
+   "agy": "google"
+  },
+  "receipt_key_fingerprint": "b944b1ec889ac174",
+  "receipt_key_source": "per-machine key file"
+ },
+ {
+  "started_utc": "2026-12-04T15:28:55+00:00",
+  "repo": "https://github.com/pallets/click.git",
+  "base_commit": "cf19179e8e2fd54c601378cec9e0d21bb12b6fb1",
+  "upstream_ref": "origin/main",
+  "upstream_hash": "08b803cf32ceb2ae6a772c62d5da42757a897d44",
+  "python": "3.14.10",
+  "harbor": "0.25.0",
+  "roles": {
+   "ideator": "agy",
+   "implementer": "agy",
+   "tester": "agy",
+   "reviewer": "codex",
+   "adversary": "agy"
+  },
+  "cli_versions": {
+   "codex": "codex-cli 0.174.0",
+   "agy": "1.5.24"
+  },
+  "provider_cmds": {
+   "codex": [
+    "codex",
+    "exec",
+    "-m",
+    "gpt-6-luna",
+    "--sandbox",
+    "workspace-write",
+    "--skip-git-repo-check"
+   ],
+   "agy": [
+    "agy",
+    "-p",
+    "--model",
+    "gemini-4-hydrogen-high",
+    "--dangerously-skip-permissions",
+    "--print-timeout",
+    "25m"
+   ]
+  },
+  "vendors": {
+   "codex": "openai",
+   "agy": "google"
+  },
+  "receipt_key_fingerprint": "b944b1ec889ac174",
+  "receipt_key_source": "per-machine key file"
+ },
+ {
+  "started_utc": "2026-12-04T18:28:29+00:00",
+  "repo": "https://github.com/pallets/click.git",
+  "base_commit": "cf19179e8e2fd54c601378cec9e0d21bb12b6fb1",
+  "upstream_ref": "origin/main",
+  "upstream_hash": "08b803cf32ceb2ae6a772c62d5da42757a897d44",
+  "python": "3.14.10",
+  "harbor": "0.25.0",
+  "roles": {
+   "ideator": "agy",
+   "implementer": "agy",
+   "tester": "agy",
+   "reviewer": "codex",
+   "adversary": "agy"
+  },
+  "cli_versions": {
+   "codex": "codex-cli 0.174.0",
+   "agy": "1.5.24"
+  },
+  "provider_cmds": {
+   "codex": [
+    "codex",
+    "exec",
+    "-m",
+    "gpt-6-luna",
+    "--sandbox",
+    "workspace-write",
+    "--skip-git-repo-check"
+   ],
+   "agy": [
+    "agy",
+    "-p",
+    "--model",
+    "gemini-4-hydrogen-high",
+    "--dangerously-skip-permissions",
+    "--print-timeout",
+    "25m"
+   ]
+  },
+  "vendors": {
+   "codex": "openai",
+   "agy": "google"
+  },
+  "receipt_key_fingerprint": "b944b1ec889ac174",
+  "receipt_key_source": "per-machine key file"
+ },
+ {
+  "started_utc": "2026-12-04T23:47:08+00:00",
+  "repo": "https://github.com/pallets/click.git",
+  "base_commit": "cf19179e8e2fd54c601378cec9e0d21bb12b6fb1",
+  "upstream_ref": "origin/main",
+  "upstream_hash": "08b803cf32ceb2ae6a772c62d5da42757a897d44",
+  "python": "3.14.10",
+  "harbor": "0.25.0",
+  "roles": {
+   "ideator": "agy",
+   "implementer": "agy",
+   "tester": "agy",
+   "reviewer": "codex",
+   "adversary": "agy"
+  },
+  "cli_versions": {
+   "agy": "1.5.24",
+   "codex": "codex-cli 0.174.0"
+  },
+  "provider_cmds": {
+   "agy": [
+    "agy",
+    "-p",
+    "--model",
+    "gemini-4-hydrogen-high",
+    "--dangerously-skip-permissions",
+    "--print-timeout",
+    "25m"
+   ],
+   "codex": [
+    "codex",
+    "exec",
+    "-m",
+    "gpt-6-luna",
+    "--sandbox",
+    "workspace-write",
+    "--skip-git-repo-check"
+   ]
+  },
+  "vendors": {
+   "agy": "google",
+   "codex": "openai"
+  },
+  "receipt_key_fingerprint": "b944b1ec889ac174",
+  "receipt_key_source": "per-machine key file"
+ },
+ {
+  "started_utc": "2026-12-05T04:14:14+00:00",
+  "repo": "https://github.com/pallets/click.git",
+  "base_commit": "cf19179e8e2fd54c601378cec9e0d21bb12b6fb1",
+  "upstream_ref": "origin/main",
+  "upstream_hash": "08b803cf32ceb2ae6a772c62d5da42757a897d44",
+  "python": "3.14.10",
+  "harbor": "0.25.0",
+  "roles": {
+   "ideator": "agy",
+   "implementer": "agy",
+   "tester": "agy",
+   "reviewer": "codex",
+   "adversary": "agy"
+  },
+  "cli_versions": {
+   "codex": "codex-cli 0.174.0",
+   "agy": "1.5.24"
+  },
+  "provider_cmds": {
+   "codex": [
+    "codex",
+    "exec",
+    "-m",
+    "gpt-6-luna",
+    "--sandbox",
+    "workspace-write",
+    "--skip-git-repo-check"
+   ],
+   "agy": [
+    "agy",
+    "-p",
+    "--model",
+    "gemini-4-hydrogen-high",
+    "--dangerously-skip-permissions",
+    "--print-timeout",
+    "25m"
+   ]
+  },
+  "vendors": {
+   "codex": "openai",
+   "agy": "google"
+  },
+  "receipt_key_fingerprint": "b944b1ec889ac174",
+  "receipt_key_source": "per-machine key file"
+ },
+ {
+  "started_utc": "2026-12-05T04:34:49+00:00",
+  "repo": "https://github.com/pallets/click.git",
+  "base_commit": "cf19179e8e2fd54c601378cec9e0d21bb12b6fb1",
+  "upstream_ref": "origin/main",
+  "upstream_hash": "08b803cf32ceb2ae6a772c62d5da42757a897d44",
+  "python": "3.14.10",
+  "harbor": "0.25.0",
+  "roles": {
+   "ideator": "agy",
+   "implementer": "agy",
+   "tester": "agy",
+   "reviewer": "codex",
+   "adversary": "agy"
+  },
+  "cli_versions": {
+   "agy": "1.5.24",
+   "codex": "codex-cli 0.174.0"
+  },
+  "provider_cmds": {
+   "agy": [
+    "agy",
+    "-p",
+    "--model",
+    "gemini-4-hydrogen-high",
+    "--dangerously-skip-permissions",
+    "--print-timeout",
+    "25m"
+   ],
+   "codex": [
+    "codex",
+    "exec",
+    "-m",
+    "gpt-6-luna",
+    "--sandbox",
+    "workspace-write",
+    "--skip-git-repo-check"
+   ]
+  },
+  "vendors": {
+   "agy": "google",
+   "codex": "openai"
+  },
+  "receipt_key_fingerprint": "b944b1ec889ac174",
+  "receipt_key_source": "per-machine key file"
+ },
+ {
+  "started_utc": "2026-12-05T05:16:44+00:00",
+  "repo": "https://github.com/pallets/click.git",
+  "base_commit": "cf19179e8e2fd54c601378cec9e0d21bb12b6fb1",
+  "upstream_ref": "origin/main",
+  "upstream_hash": "08b803cf32ceb2ae6a772c62d5da42757a897d44",
+  "python": "3.14.10",
+  "harbor": "0.25.0",
+  "roles": {
+   "ideator": "agy",
+   "implementer": "agy",
+   "tester": "agy",
+   "reviewer": "codex",
+   "adversary": "agy"
+  },
+  "cli_versions": {
+   "agy": "1.5.24",
+   "codex": "codex-cli 0.174.0"
+  },
+  "provider_cmds": {
+   "agy": [
+    "agy",
+    "-p",
+    "--model",
+    "gemini-4-hydrogen-high",
+    "--dangerously-skip-permissions",
+    "--print-timeout",
+    "25m"
+   ],
+   "codex": [
+    "codex",
+    "exec",
+    "-m",
+    "gpt-6-luna",
+    "--sandbox",
+    "workspace-write",
+    "--skip-git-repo-check"
+   ]
+  },
+  "vendors": {
+   "agy": "google",
+   "codex": "openai"
+  },
+  "receipt_key_fingerprint": "b944b1ec889ac174",
+  "receipt_key_source": "per-machine key file"
+ }
+]

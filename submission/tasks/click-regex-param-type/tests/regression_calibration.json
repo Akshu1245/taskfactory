@@ -1,0 +1,15 @@
+{
+ "source": "harbor nop run in the task's own verifier container",
+ "original": 2434,
+ "collected_in_container": 2468,
+ "skipped_in_container": 25,
+ "kept": 2434,
+ "dropped": 0,
+ "dropped_not_collected": 0,
+ "dropped_failing": 0,
+ "retained_fraction": 1.0,
+ "min_retained": 0.98,
+ "ok": true,
+ "why": "",
+ "dropped_tests": []
+}

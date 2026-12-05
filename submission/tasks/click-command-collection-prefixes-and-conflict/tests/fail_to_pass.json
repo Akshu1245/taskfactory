@@ -1,0 +1,9 @@
+[
+ "tests.test_feature_command_collection_prefixes_and_conflict::test_add_source_prefix_exports_and_invocation",
+ "tests.test_feature_command_collection_prefixes_and_conflict::test_on_conflict_default_and_validation",
+ "tests.test_feature_command_collection_prefixes_and_conflict::test_on_conflict_error_after_direct_source_mutation",
+ "tests.test_feature_command_collection_prefixes_and_conflict::test_on_conflict_error_init_and_add_source",
+ "tests.test_feature_command_collection_prefixes_and_conflict::test_on_conflict_first_precedence[kwargs0]",
+ "tests.test_feature_command_collection_prefixes_and_conflict::test_on_conflict_first_precedence[kwargs1]",
+ "tests.test_feature_command_collection_prefixes_and_conflict::test_on_conflict_last_overrides"
+]

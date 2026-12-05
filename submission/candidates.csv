@@ -1,0 +1,36 @@
+id,category,implementer,tester,reviewer,review,adversarial,adversaries_attempted,flaky,status,reason,new_names,f2p,mutants,dropped_tests,repaired
+mutually-exclusive-conflicts-with,option-rules,agy,codex,codex,unparsed,,0,,rejected,tester did not write tests/test_feature_mutually_exclusive_conflicts_with.py,conflicts_with,0,,0,False
+option-help-sections,help-output,agy,codex,codex,unparsed,,0,,rejected,tester did not write tests/test_feature_option_help_sections.py,help_section,0,,0,False
+group-command-aliases,command-structure,agy,codex,codex,unparsed,,0,,rejected,tester did not write tests/test_feature_group_command_aliases.py,aliases cmd_name get_command_aliases,0,,0,False
+dotenv-file-context-loading,env-config,agy,codex,codex,unparsed,,0,,rejected,tester did not write tests/test_feature_dotenv_file_context_loading.py,env_file env_file_override parse_env_file path,0,,0,False
+prompt-confirm-max-attempts,terminal-ui,agy,codex,codex,unparsed,,0,,rejected,tester did not write tests/test_feature_prompt_confirm_max_attempts.py,max_attempts,0,,0,False
+cli-runner-tty-and-terminal-size,testing-utils,agy,codex,codex,unparsed,,0,,rejected,tester did not write tests/test_feature_cli_runner_tty_and_terminal_size.py,isatty terminal_size,0,,0,False
+duration-param-type,parameter-type,agy,codex,codex,unparsed,,0,,rejected,tester did not write tests/test_feature_duration_param_type.py,Duration DurationInfoDict __init__ allow_negative convert ctx default_unit max min param to_info_dict value,0,,0,False
+parameter-requires-dependency,option-rules,agy,codex,codex,,,0,,rejected,no new public name (cannot prove the feature is new),,0,,0,False
+path-complete-extensions,shell-completion,agy,codex,codex,unparsed,,0,,rejected,tester did not write tests/test_feature_path_complete_extensions.py,complete_extensions,0,,0,False
+config-file-default-map-option,env-config,agy,codex,codex,unparsed,,0,,rejected,tester did not write tests/test_feature_config_file_default_map_option.py,config_option loader param_decls,0,,0,False
+prompt-numbered-choices,terminal-ui,agy,codex,codex,unparsed,,0,,rejected,tester did not write tests/test_feature_prompt_numbered_choices.py,numbered_choices,0,,0,False
+cli-runner-prompt-recording-and-response,testing-utils,agy,codex,codex,unparsed,,0,,rejected,tester did not write tests/test_feature_cli_runner_prompt_recording_and_response.py,PromptRecord prompt_responses prompts,0,,0,False
+key-value-param-type,parameter-type,agy,codex,codex,unparsed,,0,,rejected,tester did not write tests/test_feature_key_value_param_type.py,KeyValue __init__ allow_empty_value convert ctx get_metavar key_type param separator strip_key strip_value to_info_dict value value_type,0,,0,False
+help-all-recursive-option,help-output,agy,codex,codex,unparsed,,0,,rejected,tester did not write tests/test_feature_help_all_recursive_option.py,help_all_option max_depth param_decls,0,,0,False
+group-abbreviated-commands,command-structure,agy,codex,codex,unparsed,,0,,rejected,tester did not write tests/test_feature_group_abbreviated_commands.py,allow_abbreviated_commands,0,,0,False
+completion-command-factory,shell-completion,agy,codex,codex,unparsed,,0,,rejected,tester did not write tests/test_feature_completion_command_factory.py,cli complete_var help make_completion_command name prog_name,0,,0,False
+envvar-file-secret-resolution,env-config,agy,agy,codex,unparsed,4/4 caught (4 attempted),4,0,accepted,,envvar_file envvar_file_suffix,21,10/11,0,False
+style-hex-colors-and-text-style,terminal-ui,agy,agy,codex,unparsed,4/4 caught (4 attempted),4,0,accepted,,TextStyle __init__ __or__ bg blink bold color dim echo err fg file italic message nl overline reset reverse strikethrough underline,108,16/16,1,True
+result-assertions-and-json,testing-utils,agy,agy,codex,unparsed,not run,0,0,rejected,failed G6_mutation_kill,assert_exit_code expected json output_contains plain_output plain_stderr plain_stdout stderr_contains stdout_contains stream strip_ansi,18,5/16,0,False
+delimited-list-param-type,parameter-type,agy,agy,codex,unparsed,4/4 caught (4 attempted),4,0,accepted,,DelimitedList __init__ allow_empty convert ctx incomplete item_type max_items min_items param separator shell_complete strip to_info_dict unique value,35,12/16,1,True
+option-multiple-bounds,option-rules,agy,agy,codex,unparsed,4/4 caught (4 attempted),4,0,accepted,,max_multiple min_multiple,25,12/16,1,True
+help-formatter-write-table,help-output,agy,agy,codex,revise,4/4 caught (4 attempted),4,0,accepted,,align col_spacing header_underline headers rows write_table,24,13/16,2,True
+group-lazy-commands,command-structure,agy,agy,codex,unparsed,not run,0,0,rejected,"failed G2_fail_to_pass,G5_nop_scores_zero,G6_mutation_kill",add_lazy_command hidden import_path lazy_subcommands name short_help,0,0/10,7,True
+static-completion-script-generator,shell-completion,agy,agy,codex,unparsed,not run,0,0,rejected,failed G6_mutation_kill,cli generate_static_completion prog_name shell,38,6/16,4,True
+validate-default-map,env-config,agy,agy,codex,revise,not run,0,0,rejected,failed G6_mutation_kill,validate_default_map,2,2/10,5,True
+progressbar-write-and-set-label,terminal-ui,agy,agy,codex,unparsed,4/4 caught (4 attempted),4,0,accepted,,color label message set_label write,31,9/9,1,True
+cli-runner-completion-helpers,testing-utils,agy,agy,codex,unparsed,4/4 caught (4 attempted),4,0,accepted,,cli complete env extra incomplete invoke_completion prog_name shell words,19,14/16,0,True
+regex-param-type,parameter-type,agy,agy,codex,unparsed,4/4 caught (4 attempted),4,0,accepted,,Regex __init__ convert ctx error_message flags fullmatch group param pattern to_info_dict value,34,13/15,0,False
+parameter-default-factory,option-rules,agy,agy,codex,unparsed,4/4 caught (4 attempted),4,0,accepted,,default_factory,35,11/15,0,True
+usage-show-required-options,help-output,agy,agy,codex,unparsed,1/4 caught (4 attempted),4,0,rejected,failed G7_adversarial,show_required_options_in_usage,4,4/4,3,True
+command-collection-prefixes-and-conflict,command-structure,agy,agy,codex,unparsed,4/4 caught (4 attempted),4,0,accepted,,on_conflict prefix,7,11/16,1,True
+tuple-slot-aware-completion,shell-completion,agy,agy,codex,,,0,,rejected,no new public name (cannot prove the feature is new),,0,,0,False
+option-merge-sources,env-config,agy,agy,codex,unparsed,not run,0,0,rejected,failed G6_mutation_kill,merge_sources,17,4/7,1,True
+progressbar-unit-formatting,terminal-ui,agy,agy,codex,unparsed,4/4 caught (4 attempted),4,0,accepted,,unit unit_divisor unit_scale,76,12/16,0,False
+cli-runner-clear-env-and-cwd,testing-utils,agy,agy,codex,unparsed,4/4 caught (4 attempted),4,0,accepted,,clear_env cwd,8,12/16,0,False

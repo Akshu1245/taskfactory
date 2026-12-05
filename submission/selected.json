@@ -1,0 +1,7 @@
+[
+ "regex-param-type",
+ "option-multiple-bounds",
+ "help-formatter-write-table",
+ "command-collection-prefixes-and-conflict",
+ "envvar-file-secret-resolution"
+]

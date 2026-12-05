@@ -1,0 +1,110 @@
+diff --git a/src/click/formatting.py b/src/click/formatting.py
+index c4aa2de..02d1b3c 100644
+--- a/src/click/formatting.py
++++ b/src/click/formatting.py
+@@ -1,6 +1,7 @@
+ from __future__ import annotations
+ 
+ import collections.abc as cabc
++import typing as t
+ from contextlib import contextmanager
+ from gettext import gettext as _
+ 
+@@ -11,7 +12,7 @@ from .parser import _split_opt
+ FORCED_WIDTH: int | None = None
+ 
+ 
+-def measure_table(rows: cabc.Iterable[tuple[str, str]]) -> tuple[int, ...]:
++def measure_table(rows: cabc.Iterable[cabc.Sequence[str]]) -> tuple[int, ...]:
+     widths: dict[int, int] = {}
+ 
+     for row in rows:
+@@ -22,7 +23,7 @@ def measure_table(rows: cabc.Iterable[tuple[str, str]]) -> tuple[int, ...]:
+ 
+ 
+ def iter_rows(
+-    rows: cabc.Iterable[tuple[str, str]], col_count: int
++    rows: cabc.Iterable[tuple[str, ...]], col_count: int
+ ) -> cabc.Iterator[tuple[str, ...]]:
+     for row in rows:
+         yield row + ("",) * (col_count - len(row))
+@@ -270,6 +271,79 @@ class HelpFormatter:
+             else:
+                 self.write("\n")
+ 
++    def write_table(
++        self,
++        rows: cabc.Iterable[cabc.Sequence[str]],
++        headers: cabc.Sequence[str] | None = None,
++        col_spacing: int = 2,
++        align: cabc.Sequence[t.Literal["left", "right", "center"]] | None = None,
++        header_underline: str | None = "-",
++    ) -> None:
++        """Writes an N-column table into the buffer.
++
++        :param rows: an iterable of row sequences containing cell strings.
++        :param headers: optional sequence of column header strings.
++        :param col_spacing: the number of spaces between columns (>= 1).
++        :param align: optional per-column alignment (``'left'``,
++                      ``'right'``, or ``'center'``).
++        :param header_underline: character used to underline headers, or
++                                 ``None`` / ``""`` to omit the underline.
++        """
++        if col_spacing < 1:
++            raise ValueError("'col_spacing' must be >= 1.")
++
++        if align is not None:
++            for item in align:
++                if item not in ("left", "right", "center"):
++                    raise ValueError(
++                        f"Invalid alignment {item!r}; expected 'left', 'right', or 'center'."
++                    )
++
++        mat_rows = [tuple(row) for row in rows]
++        col_count = max((len(row) for row in mat_rows), default=0)
++        if headers is not None:
++            col_count = max(col_count, len(headers))
++
++        if col_count == 0:
++            return
++
++        if headers is not None and len(headers) != col_count:
++            raise ValueError(f"Expected {col_count} headers, got {len(headers)}.")
++
++        if align is not None and len(align) != col_count:
++            raise ValueError(f"Expected {col_count} alignments, got {len(align)}.")
++
++        all_rows = [tuple(headers), *mat_rows] if headers is not None else mat_rows
++        widths = measure_table(all_rows)
++        alignments = align if align is not None else ("left",) * col_count
++        indent = " " * self.current_indent
++        gap = " " * col_spacing
++
++        def _write_row(row: cabc.Sequence[str]) -> None:
++            cells: list[str] = []
++            for cell, width, mode in zip(row, widths, alignments, strict=True):
++                pad = width - term_len(cell)
++                if pad <= 0:
++                    cells.append(cell)
++                elif mode == "right":
++                    cells.append(f"{' ' * pad}{cell}")
++                elif mode == "center":
++                    left = pad // 2
++                    cells.append(f"{' ' * left}{cell}{' ' * (pad - left)}")
++                else:
++                    cells.append(f"{cell}{' ' * pad}")
++
++            line = f"{indent}{gap.join(cells)}".rstrip(" ")
++            self.write(f"{line}\n")
++
++        if headers is not None:
++            _write_row(headers)
++            if header_underline:
++                _write_row([header_underline[0] * width for width in widths])
++
++        for row in iter_rows(mat_rows, col_count):
++            _write_row(row)
++
+     @contextmanager
+     def section(self, name: str) -> cabc.Generator[None]:
+         """Helpful context manager that writes a paragraph, a heading,
