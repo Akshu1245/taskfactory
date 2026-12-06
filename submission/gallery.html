@@ -1,0 +1,2866 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TaskFactory: generated feature tasks</title><style>
+body{font:15px/1.5 system-ui,sans-serif;max-width:1000px;margin:2rem auto;padding:0 1rem;color:#1b1b1b;background:#fafaf8}
+.card{background:#fff;border:1px solid #e2e2dc;border-radius:8px;margin:.6rem 0;padding:.6rem .9rem} summary{cursor:pointer}
+.meta{display:block;color:#555;font-size:13px} .cat{font:12px monospace;background:#eef;padding:1px 6px;border-radius:4px}
+.ok{color:#1d6b2c;margin-left:.5rem} .no{color:#9b2416;margin-left:.5rem} pre{background:#f3f3ef;padding:.6rem;overflow:auto;font-size:12px}
+.instr{white-space:pre-wrap;background:#f7f7ff;padding:.6rem;border-radius:6px}</style></head><body>
+<h1>5 feature-development tasks</h1><p>pallets/click @ cf19179e (8.5.1). Each task was checked with the official
+<code>harbor run</code> nop (expect 0.0) and oracle (expect 1.0). Feature tests were written by a different model session than the reference.</p>
+<details class="card"><summary><b>click-command-collection-prefixes-and-conflict</b> <span class="cat">command-structure</span>
+<span class="ok">Harbor: nop 0.0 / oracle 1.0</span><span class="meta">7 feature tests · 2434 regression tests ·
+mutants 11/16 · implementer agy · tests by agy · solve not measured</span></summary>
+<h4>Instruction (the only file the agent sees)</h4><div class="instr"># Source prefixes and conflict policies on CommandCollection
+
+Adds a prefix option to CommandCollection.add_source and an on_conflict policy (&#x27;first&#x27;, &#x27;last&#x27;, &#x27;error&#x27;) on CommandCollection. Large CLIs composing commands from multiple plugin Groups can namespace subcommands cleanly or catch accidental name collisions instead of silently shadowing commands.
+
+## Public API
+- `CommandCollection(..., on_conflict: t.Literal[&#x27;first&#x27;, &#x27;last&#x27;, &#x27;error&#x27;] = &#x27;first&#x27;)`
+- `CommandCollection.add_source(self, group: Group, *, prefix: str | None = None) -&gt; None`
+- `CommandCollection.on_conflict: t.Literal[&#x27;first&#x27;, &#x27;last&#x27;, &#x27;error&#x27;]`
+
+## Required behaviour
+1. CommandCollection.__init__ validates on_conflict is in {&#x27;first&#x27;, &#x27;last&#x27;, &#x27;error&#x27;}, raising ValueError otherwise.
+2. add_source(group, prefix=...) records an optional string prefix for that source; when prefix is non-empty, every command name from group is exported as f&#x27;{prefix}{cmd_name}&#x27; in list_commands, get_command, format_commands, shell_complete, and to_info_dict.
+3. When on_conflict=&#x27;first&#x27; (default), self.commands takes precedence, followed by the earliest source defining the exported name.
+4. When on_conflict=&#x27;last&#x27;, later sources override earlier sources (and sources override self.commands); when on_conflict=&#x27;error&#x27;, colliding exported command names across self.commands and sources raise ValueError in __init__ and add_source (and in list_commands/get_command if sources were mutated directly).
+
+## Notes
+Keep all existing behaviour unchanged. Follow the project&#x27;s existing style and add docstrings.
+</div>
+<h4>Hidden feature tests</h4><pre>import pytest
+
+import click
+from click.shell_completion import ShellComplete
+
+
+def _make_cmd(
+    name: str,
+    label: str,
+    *,
+    help: str | None = None,
+    hidden: bool = False,
+    params: list[click.Parameter] | None = None,
+) -&gt; click.Command:
+    @click.command(name=name, help=help, hidden=hidden, params=params)
+    def cmd(**kwargs: object) -&gt; None:
+        if kwargs:
+            click.echo(f&quot;{label} {kwargs}&quot;)
+        else:
+            click.echo(label)
+
+    return cmd
+
+
+def _get_completion_items(
+    cli: click.Command, args: list[str], incomplete: str
+) -&gt; list[click.shell_completion.CompletionItem]:
+    comp = ShellComplete(cli, {}, cli.name, &quot;_CLICK_COMPLETE&quot;)
+    return comp.get_completions(args, incomplete)
+
+
+def test_on_conflict_default_and_validation() -&gt; None:
+    default_cli = click.CommandCollection(name=&quot;cli&quot;)
+    assert default_cli.on_conflict == &quot;first&quot;
+
+    for policy in (&quot;first&quot;, &quot;last&quot;, &quot;error&quot;):
+        cli = click.CommandCollection(name=&quot;cli&quot;, on_conflict=policy)
+        assert cli.on_conflict == policy
+
+    for invalid in (&quot;ignore&quot;, &quot;raise&quot;, &quot;&quot;, &quot;FIRST&quot;, None, 123):
+        with pytest.raises(ValueError):
+            click.CommandCollection(name=&quot;cli&quot;, on_conflict=invalid)  # type: ignore[arg-type]
+
+
+def test_add_source_prefix_exports_and_invocation(runner) -&gt; None:
+    cli = click.CommandCollection(
+        name=&quot;cli&quot;,
+        commands=[_make_cmd(&quot;local&quot;, &quot;local ran&quot;, help=&quot;Local command.&quot;)],
+    )
+
+    db = click.Group(&quot;db&quot;)
+    db.add_command(
+        _make_cmd(
+            &quot;migrate&quot;,
+            &quot;db migrate&quot;,
+            help=&quot;Run migrations.&quot;,
+            params=[click.Option([&quot;--dry-run&quot;], is_flag=True)],
+        )
+    )
+    db.add_command(_make_cmd(&quot;seed&quot;, &quot;db seed&quot;, help=&quot;Seed database.&quot;))
+    db.add_command(_make_cmd(&quot;debug&quot;, &quot;db debug&quot;, help=&quot;Hidden debug.&quot;, hidden=True))
+
+    auth = click.Group(&quot;auth&quot;)
+    auth.add_command(_make_cmd(&quot;login&quot;, &quot;auth login&quot;, help=&quot;Log in.&quot;))
+
+    misc = click.Group(&quot;misc&quot;)
+    misc.add_command(_make_cmd(&quot;status&quot;, &quot;misc status&quot;, help=&quot;Check status.&quot;))
+
+    assert cli.add_source(db, prefix=&quot;db:&quot;) is None
+    assert cli.add_source(auth, prefix=&quot;&quot;) is None
+    assert cli.add_source(misc) is None
+
+    with click.Context(cli, info_name=&quot;cli&quot;) as ctx:
+        assert cli.list_commands(ctx) == [
+            &quot;db:debug&quot;,
+            &quot;db:migrate&quot;,
+            &quot;db:seed&quot;,
+            &quot;local&quot;,
+            &quot;login&quot;,
+            &quot;status&quot;,
+        ]
+
+        assert cli.get_command(ctx, &quot;db:migrate&quot;) is db.commands[&quot;migrate&quot;]
+        assert cli.get_command(ctx, &quot;db:seed&quot;) is db.commands[&quot;seed&quot;]
+        assert cli.get_command(ctx, &quot;db:debug&quot;) is db.commands[&quot;debug&quot;]
+        assert cli.get_command(ctx, &quot;login&quot;) is auth.commands[&quot;login&quot;]
+        assert cli.get_command(ctx, &quot;status&quot;) is misc.commands[&quot;status&quot;]
+        assert cli.get_command(ctx, &quot;migrate&quot;) is None
+        assert cli.get_command(ctx, &quot;db:&quot;) is None
+        assert cli.get_command(ctx, &quot;db:missing&quot;) is None
+
+        formatter = ctx.make_formatter()
+        cli.format_commands(ctx, formatter)
+        assert formatter.getvalue().splitlines() == [
+            &quot;Commands:&quot;,
+            &quot;  db:migrate  Run migrations.&quot;,
+            &quot;  db:seed     Seed database.&quot;,
+            &quot;  local       Local command.&quot;,
+            &quot;  login       Log in.&quot;,
+            &quot;  status      Check status.&quot;,
+        ]
+
+        direct_items = cli.shell_complete(ctx, &quot;db:&quot;)
+        assert [(item.value, item.help) for item in direct_items] == [
+            (&quot;db:migrate&quot;, &quot;Run migrations.&quot;),
+            (&quot;db:seed&quot;, &quot;Seed database.&quot;),
+        ]
+
+        info = cli.to_info_dict(ctx)
+        assert list(info[&quot;commands&quot;]) == [
+            &quot;db:debug&quot;,
+            &quot;db:migrate&quot;,
+            &quot;db:seed&quot;,
+            &quot;local&quot;,
+            &quot;login&quot;,
+            &quot;status&quot;,
+        ]
+        assert info[&quot;commands&quot;][&quot;db:migrate&quot;][&quot;help&quot;] == &quot;Run migrations.&quot;
+        assert info[&quot;commands&quot;][&quot;db:seed&quot;][&quot;help&quot;] == &quot;Seed database.&quot;
+        assert &quot;migrate&quot; not in info[&quot;commands&quot;]
+
+    assert [item.value for item in _get_completion_items(cli, [], &quot;&quot;)] == [
+        &quot;db:migrate&quot;,
+        &quot;db:seed&quot;,
+        &quot;local&quot;,
+        &quot;login&quot;,
+        &quot;status&quot;,
+    ]
+    assert [item.value for item in _get_completion_items(cli, [], &quot;db:m&quot;)] == [
+        &quot;db:migrate&quot;
+    ]
+    assert [item.value for item in _get_completion_items(cli, [], &quot;m&quot;)] == []
+    assert [item.value for item in _get_completion_items(cli, [&quot;db:migrate&quot;], &quot;-&quot;)] == [
+        &quot;--dry-run&quot;,
+        &quot;--help&quot;,
+    ]
+
+    result = runner.invoke(cli, [&quot;db:migrate&quot;, &quot;--dry-run&quot;])
+    assert result.exit_code == 0
+    assert result.output == &quot;db migrate {&#x27;dry_run&#x27;: True}\n&quot;
+
+    result = runner.invoke(cli, [&quot;login&quot;])
+    assert result.exit_code == 0
+    assert result.output == &quot;auth login\n&quot;
+
+    result = runner.invoke(cli, [&quot;status&quot;])
+    assert result.exit_code == 0
+    assert result.output == &quot;misc status\n&quot;
+
+    result = runner.invoke(cli, [&quot;migrate&quot;])
+    assert result.exit_code == 2
+    assert &quot;No such command &#x27;migrate&#x27;.&quot; in result.output
+
+    help_result = runner.invoke(cli, [&quot;--help&quot;])
+    assert help_result.exit_code == 0
+    assert help_result.output.splitlines() == [
+        &quot;Usage: cli [OPTIONS] COMMAND [ARGS]...&quot;,
+        &quot;&quot;,
+        &quot;Options:&quot;,
+        &quot;  --help  Show this message and exit.&quot;,
+        &quot;&quot;,
+        &quot;Commands:&quot;,
+        &quot;  db:migrate  Run migrations.&quot;,
+        &quot;  db:seed     Seed database.&quot;,
+        &quot;  local       Local command.&quot;,
+        &quot;  login       Log in.&quot;,
+        &quot;  status      Check status.&quot;,
+    ]
+
+
+
+
+@pytest.mark.parametrize(&quot;kwargs&quot;, [{}, {&quot;on_conflict&quot;: &quot;first&quot;}])
+def test_on_conflict_first_precedence(runner, kwargs: dict[str, object]) -&gt; None:
+    src1 = click.Group(&quot;src1&quot;)
+    src1.add_command(_make_cmd(&quot;deploy&quot;, &quot;src1 deploy&quot;, help=&quot;Src1 deploy.&quot;))
+    src1.add_command(_make_cmd(&quot;shared&quot;, &quot;src1 shared&quot;, help=&quot;Src1 shared.&quot;))
+
+    src2 = click.Group(&quot;src2&quot;)
+    src2.add_command(_make_cmd(&quot;deploy&quot;, &quot;src2 deploy&quot;, help=&quot;Src2 deploy.&quot;))
+    src2.add_command(_make_cmd(&quot;shared&quot;, &quot;src2 shared&quot;, help=&quot;Src2 shared.&quot;))
+
+    src3 = click.Group(&quot;src3&quot;)
+    src3.add_command(_make_cmd(&quot;info&quot;, &quot;src3 info&quot;, help=&quot;Src3 info.&quot;))
+    src3.add_command(_make_cmd(&quot;run&quot;, &quot;src3 run&quot;, help=&quot;Src3 run.&quot;))
+
+    src4 = click.Group(&quot;src4&quot;)
+    src4.add_command(_make_cmd(&quot;run&quot;, &quot;src4 run&quot;, help=&quot;Src4 run.&quot;))
+
+    cli = click.CommandCollection(
+        name=&quot;cli&quot;,
+        commands=[
+            _make_cmd(&quot;deploy&quot;, &quot;local deploy&quot;, help=&quot;Local deploy.&quot;),
+            _make_cmd(&quot;p:info&quot;, &quot;local p:info&quot;, help=&quot;Local p:info.&quot;),
+        ],
+        sources=[src1, src2],
+        **kwargs,
+    )
+    cli.add_source(src3, prefix=&quot;p:&quot;)
+    cli.add_source(src4, prefix=&quot;p:&quot;)
+
+    assert cli.on_conflict == &quot;first&quot;
+
+    with click.Context(cli, info_name=&quot;cli&quot;) as ctx:
+        assert cli.list_commands(ctx) == [&quot;deploy&quot;, &quot;p:info&quot;, &quot;p:run&quot;, &quot;shared&quot;]
+        assert cli.get_command(ctx, &quot;deploy&quot;) is cli.commands[&quot;deploy&quot;]
+        assert cli.get_command(ctx, &quot;shared&quot;) is src1.commands[&quot;shared&quot;]
+        assert cli.get_command(ctx, &quot;p:info&quot;) is cli.commands[&quot;p:info&quot;]
+        assert cli.get_command(ctx, &quot;p:run&quot;) is src3.commands[&quot;run&quot;]
+
+        formatter = ctx.make_formatter()
+        cli.format_commands(ctx, formatter)
+        assert formatter.getvalue().splitlines() == [
+            &quot;Commands:&quot;,
+            &quot;  deploy  Local deploy.&quot;,
+            &quot;  p:info  Local p:info.&quot;,
+            &quot;  p:run   Src3 run.&quot;,
+            &quot;  shared  Src1 shared.&quot;,
+        ]
+
+        info = cli.to_info_dict(ctx)
+        assert list(info[&quot;commands&quot;]) == [&quot;deploy&quot;, &quot;p:info&quot;, &quot;p:run&quot;, &quot;shared&quot;]
+        assert info[&quot;commands&quot;][&quot;deploy&quot;][&quot;help&quot;] == &quot;Local deploy.&quot;
+        assert info[&quot;commands&quot;][&quot;p:info&quot;][&quot;help&quot;] == &quot;Local p:info.&quot;
+        assert info[&quot;commands&quot;][&quot;p:run&quot;][&quot;help&quot;] == &quot;Src3 run.&quot;
+        assert info[&quot;commands&quot;][&quot;shared&quot;][&quot;help&quot;] == &quot;Src1 shared.&quot;
+
+    assert [(item.value, item.help) for item in _get_completion_items(cli, [], &quot;&quot;)] == [
+        (&quot;deploy&quot;, &quot;Local deploy.&quot;),
+        (&quot;p:info&quot;, &quot;Local p:info.&quot;),
+        (&quot;p:run&quot;, &quot;Src3 run.&quot;),
+        (&quot;shared&quot;, &quot;Src1 shared.&quot;),
+    ]
+
+    for cmd_name, expected in [
+        (&quot;deploy&quot;, &quot;local deploy\n&quot;),
+        (&quot;shared&quot;, &quot;src1 shared\n&quot;),
+        (&quot;p:info&quot;, &quot;local p:info\n&quot;),
+        (&quot;p:run&quot;, &quot;src3 run\n&quot;),
+    ]:
+        result = runner.invoke(cli, [cmd_name])
+        assert result.exit_code == 0
+        assert result.output == expected
+
+
+def test_on_conflict_last_overrides(runner) -&gt; None:
+    src1 = click.Group(&quot;src1&quot;)
+    src1.add_command(_make_cmd(&quot;deploy&quot;, &quot;src1 deploy&quot;, help=&quot;Src1 deploy.&quot;))
+    src1.add_command(_make_cmd(&quot;shared&quot;, &quot;src1 shared&quot;, help=&quot;Src1 shared.&quot;))
+    src1.add_command(_make_cmd(&quot;only1&quot;, &quot;only 1&quot;, help=&quot;Only 1.&quot;))
+
+    src2 = click.Group(&quot;src2&quot;)
+    src2.add_command(_make_cmd(&quot;deploy&quot;, &quot;src2 deploy&quot;, help=&quot;Src2 deploy.&quot;))
+    src2.add_command(_make_cmd(&quot;shared&quot;, &quot;src2 shared&quot;, help=&quot;Src2 shared.&quot;))
+    src2.add_command(_make_cmd(&quot;only2&quot;, &quot;only 2&quot;, help=&quot;Only 2.&quot;))
+
+    src3 = click.Group(&quot;src3&quot;)
+    src3.add_command(_make_cmd(&quot;info&quot;, &quot;src3 info&quot;, help=&quot;Src3 info.&quot;))
+    src3.add_command(_make_cmd(&quot;run&quot;, &quot;src3 run&quot;, help=&quot;Src3 run.&quot;))
+
+    src4 = click.Group(&quot;src4&quot;)
+    src4.add_command(_make_cmd(&quot;run&quot;, &quot;src4 run&quot;, help=&quot;Src4 run.&quot;))
+
+    src5 = click.Group(&quot;src5&quot;)
+    src5.add_command(_make_cmd(&quot;bc&quot;, &quot;src5 a:bc&quot;, help=&quot;Src5 a:bc.&quot;))
+
+    src6 = click.Group(&quot;src6&quot;)
+    src6.add_command(_make_cmd(&quot;c&quot;, &quot;src6 a:bc&quot;, help=&quot;Src6 a:bc.&quot;))
+
+    cli = click.CommandCollection(
+        name=&quot;cli&quot;,
+        commands=[
+            _make_cmd(&quot;deploy&quot;, &quot;local deploy&quot;, help=&quot;Local deploy.&quot;),
+            _make_cmd(&quot;p:info&quot;, &quot;local p:info&quot;, help=&quot;Local p:info.&quot;),
+            _make_cmd(&quot;only_local&quot;, &quot;only local&quot;, help=&quot;Only local.&quot;),
+        ],
+        sources=[src1, src2],
+        on_conflict=&quot;last&quot;,
+    )
+    cli.add_source(src3, prefix=&quot;p:&quot;)
+    cli.add_source(src4, prefix=&quot;p:&quot;)
+    cli.add_source(src5, prefix=&quot;a:&quot;)
+    cli.add_source(src6, prefix=&quot;a:b&quot;)
+
+    assert cli.on_conflict == &quot;last&quot;
+
+    expected_names = [
+        &quot;a:bc&quot;,
+        &quot;deploy&quot;,
+        &quot;only1&quot;,
+        &quot;only2&quot;,
+        &quot;only_local&quot;,
+        &quot;p:info&quot;,
+        &quot;p:run&quot;,
+        &quot;shared&quot;,
+    ]
+
+    with click.Context(cli, info_name=&quot;cli&quot;) as ctx:
+        assert cli.list_commands(ctx) == expected_names
+        assert cli.get_command(ctx, &quot;deploy&quot;) is src2.commands[&quot;deploy&quot;]
+        assert cli.get_command(ctx, &quot;shared&quot;) is src2.commands[&quot;shared&quot;]
+        assert cli.get_command(ctx, &quot;p:info&quot;) is src3.commands[&quot;info&quot;]
+        assert cli.get_command(ctx, &quot;p:run&quot;) is src4.commands[&quot;run&quot;]
+        assert cli.get_command(ctx, &quot;a:bc&quot;) is src6.commands[&quot;c&quot;]
+
+        formatter = ctx.make_formatter()
+        cli.format_commands(ctx, formatter)
+        assert formatter.getvalue().splitlines() == [
+            &quot;Commands:&quot;,
+            &quot;  a:bc        Src6 a:bc.&quot;,
+            &quot;  deploy      Src2 deploy.&quot;,
+            &quot;  only1       Only 1.&quot;,
+            &quot;  only2       Only 2.&quot;,
+            &quot;  only_local  Only local.&quot;,
+            &quot;  p:info      Src3 info.&quot;,
+            &quot;  p:run       Src4 run.&quot;,
+            &quot;  shared      Src2 shared.&quot;,
+        ]
+
+        info = cli.to_info_dict(ctx)
+        assert list(info[&quot;commands&quot;]) == expected_names
+        assert info[&quot;commands&quot;][&quot;a:bc&quot;][&quot;help&quot;] == &quot;Src6 a:bc.&quot;
+        assert info[&quot;commands&quot;][&quot;deploy&quot;][&quot;help&quot;] == &quot;Src2 deploy.&quot;
+        assert info[&quot;commands&quot;][&quot;p:info&quot;][&quot;help&quot;] == &quot;Src3 info.&quot;
+        assert info[&quot;commands&quot;][&quot;p:run&quot;][&quot;help&quot;] == &quot;Src4 run.&quot;
+        assert info[&quot;commands&quot;][&quot;shared&quot;][&quot;help&quot;] == &quot;Src2 shared.&quot;
+
+    assert [(item.value, item.help) for item in _get_completion_items(cli, [], &quot;&quot;)] == [
+        (&quot;a:bc&quot;, &quot;Src6 a:bc.&quot;),
+        (&quot;deploy&quot;, &quot;Src2 deploy.&quot;),
+        (&quot;only1&quot;, &quot;Only 1.&quot;),
+        (&quot;only2&quot;, &quot;Only 2.&quot;),
+        (&quot;only_local&quot;, &quot;Only local.&quot;),
+        (&quot;p:info&quot;, &quot;Src3 info.&quot;),
+        (&quot;p:run&quot;, &quot;Src4 run.&quot;),
+        (&quot;shared&quot;, &quot;Src2 shared.&quot;),
+    ]
+
+    for cmd_name, expected in [
+        (&quot;a:bc&quot;, &quot;src6 a:bc\n&quot;),
+        (&quot;deploy&quot;, &quot;src2 deploy\n&quot;),
+        (&quot;only1&quot;, &quot;only 1\n&quot;),
+        (&quot;only2&quot;, &quot;only 2\n&quot;),
+        (&quot;only_local&quot;, &quot;only local\n&quot;),
+        (&quot;p:info&quot;, &quot;src3 info\n&quot;),
+        (&quot;p:run&quot;, &quot;src4 run\n&quot;),
+        (&quot;shared&quot;, &quot;src2 shared\n&quot;),
+    ]:
+        result = runner.invoke(cli, [cmd_name])
+        assert result.exit_code == 0
+        assert result.output == expected
+
+
+def test_on_conflict_error_init_and_add_source() -&gt; None:
+    src_a = click.Group(&quot;a&quot;, commands=[_make_cmd(&quot;ping&quot;, &quot;a ping&quot;)])
+    src_a_dup = click.Group(&quot;a_dup&quot;, commands=[_make_cmd(&quot;ping&quot;, &quot;a_dup ping&quot;)])
+    src_b = click.Group(&quot;b&quot;, commands=[_make_cmd(&quot;pong&quot;, &quot;b pong&quot;)])
+
+    with pytest.raises(ValueError):
+        click.CommandCollection(
+            name=&quot;cli&quot;,
+            commands=[_make_cmd(&quot;ping&quot;, &quot;local ping&quot;)],
+            sources=[src_a],
+            on_conflict=&quot;error&quot;,
+        )
+
+    with pytest.raises(ValueError):
+        click.CommandCollection(
+            name=&quot;cli&quot;,
+            sources=[src_a, src_a_dup],
+            on_conflict=&quot;error&quot;,
+        )
+
+    cli_ok = click.CommandCollection(
+        name=&quot;cli&quot;,
+        commands=[_make_cmd(&quot;local&quot;, &quot;local&quot;)],
+        sources=[src_a],
+        on_conflict=&quot;error&quot;,
+    )
+    assert cli_ok.on_conflict == &quot;error&quot;
+
+    cli_unprefixed = click.CommandCollection(
+        name=&quot;cli&quot;,
+        commands=[_make_cmd(&quot;local&quot;, &quot;local&quot;)],
+        on_conflict=&quot;error&quot;,
+    )
+    cli_unprefixed.add_source(src_a)
+    with pytest.raises(ValueError):
+        cli_unprefixed.add_source(click.Group(&quot;g&quot;, commands=[_make_cmd(&quot;local&quot;, &quot;x&quot;)]))
+    with pytest.raises(ValueError):
+        cli_unprefixed.add_source(src_a_dup)
+
+    cli_prefixed = click.CommandCollection(
+        name=&quot;cli&quot;,
+        commands=[_make_cmd(&quot;db:ping&quot;, &quot;local db:ping&quot;)],
+        on_conflict=&quot;error&quot;,
+    )
+    with pytest.raises(ValueError):
+        cli_prefixed.add_source(src_a, prefix=&quot;db:&quot;)
+
+    cli_prefixed.add_source(src_a, prefix=&quot;v1:&quot;)
+    cli_prefixed.add_source(src_a_dup, prefix=&quot;v2:&quot;)
+    cli_prefixed.add_source(src_b, prefix=&quot;v1:&quot;)
+
+    with pytest.raises(ValueError):
+        cli_prefixed.add_source(
+            click.Group(&quot;same_prefix&quot;, commands=[_make_cmd(&quot;ping&quot;, &quot;dup&quot;)]),
+            prefix=&quot;v1:&quot;,
+        )
+
+    cli_cross = click.CommandCollection(name=&quot;cli&quot;, on_conflict=&quot;error&quot;)
+    cli_cross.add_source(
+        click.Group(&quot;ab&quot;, commands=[_make_cmd(&quot;ab&quot;, &quot;xab&quot;)]),
+        prefix=&quot;x&quot;,
+    )
+    with pytest.raises(ValueError):
+        cli_cross.add_source(
+            click.Group(&quot;b&quot;, commands=[_make_cmd(&quot;b&quot;, &quot;xab&quot;)]),
+            prefix=&quot;xa&quot;,
+        )
+
+    cli_cross_unprefixed = click.CommandCollection(name=&quot;cli&quot;, on_conflict=&quot;error&quot;)
+    cli_cross_unprefixed.add_source(
+        click.Group(&quot;ab&quot;, commands=[_make_cmd(&quot;a:b&quot;, &quot;a:b&quot;)]),
+    )
+    with pytest.raises(ValueError):
+        cli_cross_unprefixed.add_source(
+            click.Group(&quot;b&quot;, commands=[_make_cmd(&quot;b&quot;, &quot;a:b&quot;)]),
+            prefix=&quot;a:&quot;,
+        )
+
+
+def test_on_conflict_error_after_direct_source_mutation() -&gt; None:
+    src1 = click.Group(&quot;src1&quot;, commands=[_make_cmd(&quot;alpha&quot;, &quot;alpha 1&quot;)])
+    src2 = click.Group(&quot;src2&quot;, commands=[_make_cmd(&quot;beta&quot;, &quot;beta 2&quot;)])
+
+    cli = click.CommandCollection(
+        name=&quot;cli&quot;,
+        commands=[_make_cmd(&quot;local&quot;, &quot;local&quot;)],
+        sources=[src1, src2],
+        on_conflict=&quot;error&quot;,
+    )
+
+    with click.Context(cli, info_name=&quot;cli&quot;) as ctx:
+        assert cli.list_commands(ctx) == [&quot;alpha&quot;, &quot;beta&quot;, &quot;local&quot;]
+
+        src2.add_command(_make_cmd(&quot;alpha&quot;, &quot;alpha 2&quot;))
+        with pytest.raises(ValueError):
+            cli.list_commands(ctx)
+        with pytest.raises(ValueError):
+            cli.get_command(ctx, &quot;alpha&quot;)
+
+    pref_src1 = click.Group(&quot;p1&quot;, commands=[_make_cmd(&quot;one&quot;, &quot;one 1&quot;)])
+    pref_src2 = click.Group(&quot;p2&quot;, commands=[_make_cmd(&quot;two&quot;, &quot;two 2&quot;)])
+    cli_pref = click.CommandCollection(
+        name=&quot;cli&quot;,
+        commands=[_make_cmd(&quot;root&quot;, &quot;root&quot;)],
+        on_conflict=&quot;error&quot;,
+    )
+    cli_pref.add_source(pref_src1, prefix=&quot;p:&quot;)
+    cli_pref.add_source(pref_src2, prefix=&quot;p:&quot;)
+
+    with click.Context(cli_pref, info_name=&quot;cli&quot;) as ctx:
+        assert cli_pref.list_commands(ctx) == [&quot;p:one&quot;, &quot;p:two&quot;, &quot;root&quot;]
+
+        pref_src2.add_command(_make_cmd(&quot;one&quot;, &quot;one 2&quot;))
+        with pytest.raises(ValueError):
+            cli_pref.list_commands(ctx)
+        with pytest.raises(ValueError):
+            cli_pref.get_command(ctx, &quot;p:one&quot;)
+
+    local_vs_src = click.Group(&quot;s&quot;, commands=[_make_cmd(&quot;item&quot;, &quot;item&quot;)])
+    cli_local_collision = click.CommandCollection(
+        name=&quot;cli&quot;,
+        on_conflict=&quot;error&quot;,
+    )
+    cli_local_collision.add_source(local_vs_src, prefix=&quot;k:&quot;)
+
+    with click.Context(cli_local_collision, info_name=&quot;cli&quot;) as ctx:
+        assert cli_local_collision.list_commands(ctx) == [&quot;k:item&quot;]
+
+        cli_local_collision.add_command(_make_cmd(&quot;k:item&quot;, &quot;local k:item&quot;))
+        with pytest.raises(ValueError):
+            cli_local_collision.list_commands(ctx)
+        with pytest.raises(ValueError):
+            cli_local_collision.get_command(ctx, &quot;k:item&quot;)
+</pre><h4>Reference solution</h4><pre>diff --git a/src/click/core.py b/src/click/core.py
+index e4b6b57..bd406e1 100644
+--- a/src/click/core.py
++++ b/src/click/core.py
+@@ -2147,6 +2147,9 @@ class CommandCollection(Group):
+ 
+     :param name: The name of the group command.
+     :param sources: A list of :class:`Group` objects to look up commands from.
++    :param on_conflict: How to resolve colliding exported command names across
++        this group and its sources: ``&#x27;first&#x27;`` (default), ``&#x27;last&#x27;``, or
++        ``&#x27;error&#x27;``.
+     :param kwargs: Other arguments passed to :class:`Group`.
+ 
+     .. versionchanged:: 8.2
+@@ -2155,45 +2158,124 @@ class CommandCollection(Group):
+     &quot;&quot;&quot;
+ 
+     sources: list[Group]
++    on_conflict: t.Literal[&quot;first&quot;, &quot;last&quot;, &quot;error&quot;]
+ 
+     def __init__(
+         self,
+         name: str | None = None,
+         sources: list[Group] | None = None,
++        on_conflict: t.Literal[&quot;first&quot;, &quot;last&quot;, &quot;error&quot;] = &quot;first&quot;,
+         **kwargs: t.Any,
+     ) -&gt; None:
++        if on_conflict not in (&quot;first&quot;, &quot;last&quot;, &quot;error&quot;):
++            raise ValueError(
++                f&quot;Invalid &#x27;on_conflict&#x27; policy: {on_conflict!r}. &quot;
++                &quot;Expected &#x27;first&#x27;, &#x27;last&#x27;, or &#x27;error&#x27;.&quot;
++            )
++
+         super().__init__(name, **kwargs)
+         #: The list of registered groups.
+         self.sources = sources or []
++        #: Policy for resolving colliding exported command names.
++        self.on_conflict = on_conflict
++        self._source_prefixes: list[tuple[Group, str]] = [
++            (source, &quot;&quot;) for source in self.sources
++        ]
++
++        if self.on_conflict == &quot;error&quot;:
++            self.list_commands(self.context_class(self))
++
++    def _iter_sources(self) -&gt; cabc.Iterator[tuple[Group, str]]:
++        remaining = list(self._source_prefixes)
++        for group in self.sources:
++            prefix = &quot;&quot;
++            for i, (recorded_group, recorded_prefix) in enumerate(remaining):
++                if recorded_group is group:
++                    prefix = recorded_prefix
++                    remaining.pop(i)
++                    break
++            yield group, prefix
++
++    def _iter_source_commands(
++        self, ctx: Context, cmd_name: str, reverse: bool = False
++    ) -&gt; cabc.Iterator[Command]:
++        sources = self._iter_sources()
++        if reverse:
++            sources = reversed(list(sources))
++
++        for source, prefix in sources:
++            if prefix and not cmd_name.startswith(prefix):
++                continue
++            cmd = source.get_command(ctx, cmd_name[len(prefix) :])
++            if cmd is not None:
++                yield cmd
++
++    def add_source(self, group: Group, *, prefix: str | None = None) -&gt; None:
++        &quot;&quot;&quot;Add a group as a source of commands.
++
++        :param group: The :class:`Group` to add as a command source.
++        :param prefix: Optional prefix prepended to command names exported
++            from ``group``.
++        &quot;&quot;&quot;
++        prefix_str = prefix or &quot;&quot;
++
++        if self.on_conflict == &quot;error&quot;:
++            ctx = self.context_class(self)
++            existing = set(self.list_commands(ctx))
++            incoming = {f&quot;{prefix_str}{name}&quot; for name in group.list_commands(ctx)}
++            conflicts = existing &amp; incoming
++            if conflicts:
++                conflict_list = &quot;, &quot;.join(sorted(conflicts))
++                raise ValueError(f&quot;Conflicting command name(s): {conflict_list}&quot;)
+ 
+-    def add_source(self, group: Group) -&gt; None:
+-        &quot;&quot;&quot;Add a group as a source of commands.&quot;&quot;&quot;
+         self.sources.append(group)
++        self._source_prefixes.append((group, prefix_str))
+ 
+     def get_command(self, ctx: Context, cmd_name: str) -&gt; Command | None:
+-        rv = super().get_command(ctx, cmd_name)
+-
+-        if rv is not None:
++        own_cmd = super().get_command(ctx, cmd_name)
++
++        if self.on_conflict == &quot;first&quot;:
++            if own_cmd is not None:
++                return own_cmd
++            rv = next(self._iter_source_commands(ctx, cmd_name), None)
++            if rv is not None and self.chain:
++                _check_nested_chain(self, cmd_name, rv)
+             return rv
+ 
+-        for source in self.sources:
+-            rv = source.get_command(ctx, cmd_name)
+-
++        if self.on_conflict == &quot;last&quot;:
++            rv = next(self._iter_source_commands(ctx, cmd_name, reverse=True), None)
+             if rv is not None:
+                 if self.chain:
+                     _check_nested_chain(self, cmd_name, rv)
+-
+                 return rv
++            return own_cmd
+ 
+-        return None
++        rv = own_cmd
++        from_source = False
++        for cmd in self._iter_source_commands(ctx, cmd_name):
++            if rv is not None:
++                raise ValueError(f&quot;Conflicting command name(s): {cmd_name}&quot;)
++            rv = cmd
++            from_source = True
+ 
+-    def list_commands(self, ctx: Context) -&gt; list[str]:
+-        rv: set[str] = set(super().list_commands(ctx))
++        if rv is not None and from_source and self.chain:
++            _check_nested_chain(self, cmd_name, rv)
+ 
+-        for source in self.sources:
+-            rv.update(source.list_commands(ctx))
++        return rv
+ 
+-        return sorted(rv)
++    def list_commands(self, ctx: Context) -&gt; list[str]:
++        seen: set[str] = set(super().list_commands(ctx))
++
++        for source, prefix in self._iter_sources():
++            source_names = {f&quot;{prefix}{name}&quot; for name in source.list_commands(ctx)}
++            if self.on_conflict == &quot;error&quot;:
++                conflicts = seen &amp; source_names
++                if conflicts:
++                    conflict_list = &quot;, &quot;.join(sorted(conflicts))
++                    raise ValueError(f&quot;Conflicting command name(s): {conflict_list}&quot;)
++            seen.update(source_names)
++
++        return sorted(seen)
+ 
+ 
+ def _check_iter(value: cabc.Iterable[V]) -&gt; cabc.Iterator[V]:
+</pre></details><details class="card"><summary><b>click-envvar-file-secret-resolution</b> <span class="cat">env-config</span>
+<span class="ok">Harbor: nop 0.0 / oracle 1.0</span><span class="meta">21 feature tests · 2434 regression tests ·
+mutants 10/11 · implementer agy · tests by agy · solve not measured</span></summary>
+<h4>Instruction (the only file the agent sees)</h4><div class="instr"># Secret-file environment variable resolution (VAR_FILE)
+
+Adds envvar_file on Parameter and envvar_file_suffix on Context to read parameter values from files pointed to by &lt;VAR&gt;_FILE environment variables. Matches the common container/12-factor secret pattern while integrating cleanly with Click&#x27;s ParameterSource and error reporting.
+
+## Public API
+- `Parameter(..., envvar_file: bool | str | cabc.Sequence[str] = False)`
+- `Option(..., envvar_file: bool | str | cabc.Sequence[str] = False)`
+- `Argument(..., envvar_file: bool | str | cabc.Sequence[str] = False)`
+- `Context(..., envvar_file_suffix: str | None = None)`
+
+## Required behaviour
+1. Context.envvar_file_suffix defaults to None and is inherited from parent.envvar_file_suffix when None in child contexts.
+2. In Parameter.resolve_envvar_value and Option.resolve_envvar_value, direct envvar(s) (explicit envvar and auto_envvar_prefix) are checked first and take precedence if non-empty.
+3. If no direct envvar is non-empty, file envvar names are resolved: if envvar_file is a str or sequence of str, those variable names are checked; if envvar_file is True or ctx.envvar_file_suffix is not None, each candidate direct envvar name gets suffix = (ctx.envvar_file_suffix or &#x27;_FILE&#x27;) appended.
+4. For the first file envvar whose os.environ value is non-empty, opens and reads the file as UTF-8, stripping trailing &#x27;\r\n&#x27; via rstrip(&#x27;\r\n&#x27;); if opening/reading/decoding fails (OSError or UnicodeDecodeError), raises BadParameter(message, ctx=ctx, param=self) naming the envvar and filepath.
+5. If the stripped file content is empty &#x27;&#x27;, it is treated as unset (continuing to subsequent candidates or returning None). Resolved values set ParameterSource.ENVIRONMENT.
+
+## Notes
+Keep all existing behaviour unchanged. Follow the project&#x27;s existing style and add docstrings.
+</div>
+<h4>Hidden feature tests</h4><pre>from __future__ import annotations
+
+import pytest
+
+import click
+from click.core import ParameterSource
+
+
+class _ConcreteParameter(click.Parameter):
+    def _parse_decls(self, decls, expose_value):
+        name = decls[0].lstrip(&quot;-&quot;).replace(&quot;-&quot;, &quot;_&quot;) if decls else &quot;param&quot;
+        return name, list(decls), []
+
+    def add_to_parser(self, parser, ctx):
+        pass
+
+
+def test_public_api_defaults():
+    param = _ConcreteParameter([&quot;--token&quot;])
+    opt = click.Option([&quot;--token&quot;])
+    arg = click.Argument([&quot;token&quot;])
+    ctx = click.Context(click.Command(&quot;cli&quot;))
+
+    assert param.envvar_file is False
+    assert opt.envvar_file is False
+    assert arg.envvar_file is False
+    assert ctx.envvar_file_suffix is None
+
+    opt_custom = click.Option([&quot;--secret&quot;], envvar_file=[&quot;A_FILE&quot;, &quot;B_FILE&quot;])
+    arg_custom = click.Argument([&quot;secret&quot;], envvar_file=&quot;ARG_FILE&quot;)
+    param_custom = _ConcreteParameter([&quot;--raw&quot;], envvar_file=True)
+    ctx_custom = click.Context(click.Command(&quot;cli&quot;), envvar_file_suffix=&quot;_SECRET&quot;)
+
+    assert opt_custom.envvar_file == [&quot;A_FILE&quot;, &quot;B_FILE&quot;]
+    assert arg_custom.envvar_file == &quot;ARG_FILE&quot;
+    assert param_custom.envvar_file is True
+    assert ctx_custom.envvar_file_suffix == &quot;_SECRET&quot;
+
+
+def test_context_envvar_file_suffix_inheritance(runner, tmp_path):
+    root_cmd = click.Command(&quot;root&quot;)
+    sub_cmd = click.Command(&quot;sub&quot;)
+    leaf_cmd = click.Command(&quot;leaf&quot;)
+
+    root_default = click.Context(root_cmd)
+    assert root_default.envvar_file_suffix is None
+    child_from_default = click.Context(sub_cmd, parent=root_default)
+    assert child_from_default.envvar_file_suffix is None
+
+    root_custom = click.Context(root_cmd, envvar_file_suffix=&quot;_SECRET&quot;)
+    assert root_custom.envvar_file_suffix == &quot;_SECRET&quot;
+
+    child_inherited = click.Context(sub_cmd, parent=root_custom)
+    assert child_inherited.envvar_file_suffix == &quot;_SECRET&quot;
+
+    grandchild_inherited = click.Context(leaf_cmd, parent=child_inherited)
+    assert grandchild_inherited.envvar_file_suffix == &quot;_SECRET&quot;
+
+    child_overridden = click.Context(
+        sub_cmd, parent=root_custom, envvar_file_suffix=&quot;_PATH&quot;
+    )
+    assert child_overridden.envvar_file_suffix == &quot;_PATH&quot;
+
+    secret_file = tmp_path / &quot;token.txt&quot;
+    secret_file.write_text(&quot;sub-secret\n&quot;, encoding=&quot;utf-8&quot;)
+
+    @click.group()
+    def cli():
+        pass
+
+    @cli.command()
+    @click.option(&quot;--token&quot;, envvar=&quot;API_TOKEN&quot;, envvar_file=True)
+    def deploy(token):
+        click.echo(token)
+
+    result = runner.invoke(
+        cli,
+        [&quot;deploy&quot;],
+        env={&quot;API_TOKEN_SECRET&quot;: str(secret_file)},
+        envvar_file_suffix=&quot;_SECRET&quot;,
+    )
+    assert result.exit_code == 0
+    assert result.output == &quot;sub-secret\n&quot;
+
+
+def test_direct_envvar_takes_precedence_over_file(runner, tmp_path, monkeypatch):
+    secret_file = tmp_path / &quot;secret.txt&quot;
+    secret_file.write_text(&quot;from-file&quot;, encoding=&quot;utf-8&quot;)
+    missing_file = tmp_path / &quot;does-not-exist.txt&quot;
+
+    # Parameter.resolve_envvar_value: direct envvar wins without reading file.
+    param = _ConcreteParameter([&quot;--token&quot;], envvar=&quot;TOKEN&quot;, envvar_file=True)
+    ctx = click.Context(click.Command(&quot;cli&quot;, params=[param]))
+    monkeypatch.setenv(&quot;TOKEN&quot;, &quot;direct-val&quot;)
+    monkeypatch.setenv(&quot;TOKEN_FILE&quot;, str(missing_file))
+    assert param.resolve_envvar_value(ctx) == &quot;direct-val&quot;
+
+    # Empty direct envvar falls back to file envvar.
+    monkeypatch.setenv(&quot;TOKEN&quot;, &quot;&quot;)
+    monkeypatch.setenv(&quot;TOKEN_FILE&quot;, str(secret_file))
+    assert param.resolve_envvar_value(ctx) == &quot;from-file&quot;
+
+    # Option.resolve_envvar_value: auto_envvar_prefix direct var beats
+    # explicit envvar_file.
+    opt = click.Option([&quot;--token&quot;], envvar=&quot;EXPLICIT_TOKEN&quot;, envvar_file=True)
+    cmd = click.Command(&quot;cli&quot;, params=[opt])
+    auto_ctx = click.Context(cmd, auto_envvar_prefix=&quot;APP&quot;)
+    monkeypatch.delenv(&quot;EXPLICIT_TOKEN&quot;, raising=False)
+    monkeypatch.setenv(&quot;APP_TOKEN&quot;, &quot;from-auto-direct&quot;)
+    monkeypatch.setenv(&quot;EXPLICIT_TOKEN_FILE&quot;, str(missing_file))
+    monkeypatch.setenv(&quot;APP_TOKEN_FILE&quot;, str(missing_file))
+    assert opt.resolve_envvar_value(auto_ctx) == &quot;from-auto-direct&quot;
+
+    # End-to-end CLI precedence check for both explicit and auto_envvar_prefix.
+    @click.command()
+    @click.option(&quot;--api-key&quot;, envvar=&quot;API_KEY&quot;, envvar_file=&quot;API_KEY_CUSTOM_FILE&quot;)
+    @click.option(&quot;--auto-key&quot;, envvar_file=True)
+    def cli(api_key, auto_key):
+        click.echo(f&quot;{api_key}|{auto_key}&quot;)
+
+    result = runner.invoke(
+        cli,
+        [],
+        auto_envvar_prefix=&quot;MYAPP&quot;,
+        env={
+            &quot;API_KEY&quot;: &quot;direct-api&quot;,
+            &quot;API_KEY_CUSTOM_FILE&quot;: str(missing_file),
+            &quot;MYAPP_AUTO_KEY&quot;: &quot;direct-auto&quot;,
+            &quot;MYAPP_AUTO_KEY_FILE&quot;: str(missing_file),
+        },
+    )
+    assert result.exit_code == 0
+    assert result.output == &quot;direct-api|direct-auto\n&quot;
+
+
+def test_envvar_file_disabled_by_default(runner, tmp_path):
+    secret_file = tmp_path / &quot;secret.txt&quot;
+    secret_file.write_text(&quot;should-not-read&quot;, encoding=&quot;utf-8&quot;)
+
+    @click.command()
+    @click.option(&quot;--token&quot;, envvar=&quot;TOKEN&quot;, default=&quot;fallback&quot;)
+    @click.option(&quot;--auto&quot;, default=&quot;auto-fallback&quot;)
+    def cli(token, auto):
+        click.echo(f&quot;{token}|{auto}&quot;)
+
+    result = runner.invoke(
+        cli,
+        [],
+        auto_envvar_prefix=&quot;APP&quot;,
+        env={
+            &quot;TOKEN_FILE&quot;: str(secret_file),
+            &quot;APP_AUTO_FILE&quot;: str(secret_file),
+        },
+    )
+    assert result.exit_code == 0
+    assert result.output == &quot;fallback|auto-fallback\n&quot;
+
+
+def test_envvar_file_explicit_str_and_sequence(runner, tmp_path, monkeypatch):
+    first_file = tmp_path / &quot;first.txt&quot;
+    second_file = tmp_path / &quot;second.txt&quot;
+    arg_file = tmp_path / &quot;arg.txt&quot;
+    first_file.write_text(&quot;first-secret\n&quot;, encoding=&quot;utf-8&quot;)
+    second_file.write_text(&quot;second-secret\n&quot;, encoding=&quot;utf-8&quot;)
+    arg_file.write_text(&quot;arg-secret\n&quot;, encoding=&quot;utf-8&quot;)
+
+    @click.command()
+    @click.option(&quot;--opt&quot;, envvar_file=[&quot;FIRST_SECRET_FILE&quot;, &quot;SECOND_SECRET_FILE&quot;])
+    @click.argument(&quot;pos&quot;, envvar_file=&quot;ARG_SECRET_FILE&quot;)
+    def cli(opt, pos):
+        click.echo(f&quot;{opt}|{pos}&quot;)
+
+    res_first = runner.invoke(
+        cli,
+        [],
+        env={
+            &quot;FIRST_SECRET_FILE&quot;: str(first_file),
+            &quot;SECOND_SECRET_FILE&quot;: str(second_file),
+            &quot;ARG_SECRET_FILE&quot;: str(arg_file),
+        },
+    )
+    assert res_first.exit_code == 0
+    assert res_first.output == &quot;first-secret|arg-secret\n&quot;
+
+    # Empty or unset first file envvar proceeds to second file envvar.
+    res_second = runner.invoke(
+        cli,
+        [],
+        env={
+            &quot;FIRST_SECRET_FILE&quot;: &quot;&quot;,
+            &quot;SECOND_SECRET_FILE&quot;: str(second_file),
+            &quot;ARG_SECRET_FILE&quot;: str(arg_file),
+        },
+    )
+    assert res_second.exit_code == 0
+    assert res_second.output == &quot;second-secret|arg-secret\n&quot;
+
+    # Tuple sequence and empty sequence / empty str on Parameter directly.
+    param_seq = _ConcreteParameter([&quot;--x&quot;], envvar_file=(&quot;TUP_A&quot;, &quot;TUP_B&quot;))
+    param_empty = _ConcreteParameter([&quot;--y&quot;], envvar_file=&quot;&quot;)
+    ctx = click.Context(click.Command(&quot;cli&quot;))
+    monkeypatch.setenv(&quot;TUP_B&quot;, str(second_file))
+    assert param_seq.resolve_envvar_value(ctx) == &quot;second-secret&quot;
+    assert param_empty.resolve_envvar_value(ctx) is None
+
+
+def test_envvar_file_suffix_derivation(runner, tmp_path):
+    primary_file = tmp_path / &quot;primary.txt&quot;
+    secondary_file = tmp_path / &quot;secondary.txt&quot;
+    auto_file = tmp_path / &quot;auto.txt&quot;
+    arg_file = tmp_path / &quot;arg.txt&quot;
+    primary_file.write_text(&quot;primary-val\n&quot;, encoding=&quot;utf-8&quot;)
+    secondary_file.write_text(&quot;secondary-val\n&quot;, encoding=&quot;utf-8&quot;)
+    auto_file.write_text(&quot;auto-val\n&quot;, encoding=&quot;utf-8&quot;)
+    arg_file.write_text(&quot;arg-val\n&quot;, encoding=&quot;utf-8&quot;)
+
+    # envvar_file=True derives &lt;VAR&gt;_FILE for explicit envvar sequence,
+    # auto_envvar_prefix, and Argument.
+    @click.command()
+    @click.option(&quot;--db&quot;, envvar=[&quot;PRIMARY_DB&quot;, &quot;SECONDARY_DB&quot;], envvar_file=True)
+    @click.option(&quot;--auto-opt&quot;, envvar_file=True)
+    @click.option(
+        &quot;--no-auto&quot;, allow_from_autoenv=False, envvar_file=True, default=&quot;nope&quot;
+    )
+    @click.argument(&quot;secret&quot;, envvar=&quot;ARG_SECRET&quot;, envvar_file=True)
+    def cli(db, auto_opt, no_auto, secret):
+        click.echo(f&quot;{db}|{auto_opt}|{no_auto}|{secret}&quot;)
+
+    res = runner.invoke(
+        cli,
+        [],
+        auto_envvar_prefix=&quot;APP&quot;,
+        env={
+            &quot;SECONDARY_DB_FILE&quot;: str(secondary_file),
+            &quot;APP_AUTO_OPT_FILE&quot;: str(auto_file),
+            &quot;APP_NO_AUTO_FILE&quot;: str(primary_file),
+            &quot;ARG_SECRET_FILE&quot;: str(arg_file),
+        },
+    )
+    assert res.exit_code == 0
+    assert res.output == &quot;secondary-val|auto-val|nope|arg-val\n&quot;
+
+    # Setting Context.envvar_file_suffix enables file resolution even when
+    # envvar_file=False.
+    @click.command()
+    @click.option(&quot;--db&quot;, envvar=&quot;DB_PASS&quot;)
+    @click.option(&quot;--auto-opt&quot;)
+    def cli_suffix(db, auto_opt):
+        click.echo(f&quot;{db}|{auto_opt}&quot;)
+
+    res_suffix = runner.invoke(
+        cli_suffix,
+        [],
+        auto_envvar_prefix=&quot;APP&quot;,
+        envvar_file_suffix=&quot;_PATH&quot;,
+        env={
+            &quot;DB_PASS_PATH&quot;: str(primary_file),
+            &quot;APP_AUTO_OPT_PATH&quot;: str(auto_file),
+            # _FILE must not be used when suffix is _PATH.
+            &quot;DB_PASS_FILE&quot;: str(secondary_file),
+        },
+    )
+    assert res_suffix.exit_code == 0
+    assert res_suffix.output == &quot;primary-val|auto-val\n&quot;
+
+    # envvar_file=True with explicit Context.envvar_file_suffix uses custom
+    # suffix instead of _FILE.
+    res_both = runner.invoke(
+        cli,
+        [],
+        auto_envvar_prefix=&quot;APP&quot;,
+        envvar_file_suffix=&quot;_CUSTOM&quot;,
+        env={
+            &quot;PRIMARY_DB_CUSTOM&quot;: str(primary_file),
+            &quot;APP_AUTO_OPT_CUSTOM&quot;: str(auto_file),
+            &quot;ARG_SECRET_CUSTOM&quot;: str(arg_file),
+            &quot;PRIMARY_DB_FILE&quot;: str(secondary_file),
+        },
+    )
+    assert res_both.exit_code == 0
+    assert res_both.output == &quot;primary-val|auto-val|nope|arg-val\n&quot;
+
+
+@pytest.mark.parametrize(
+    (&quot;raw_bytes&quot;, &quot;expected&quot;),
+    [
+        (b&quot;plain&quot;, &quot;plain&quot;),
+        (b&quot;trailing-lf\n&quot;, &quot;trailing-lf&quot;),
+        (b&quot;trailing-crlf\r\n&quot;, &quot;trailing-crlf&quot;),
+        (b&quot;trailing-cr\r&quot;, &quot;trailing-cr&quot;),
+        (b&quot;multi-eol\n\r\n&quot;, &quot;multi-eol&quot;),
+        (b&quot;  keep spaces  \n&quot;, &quot;  keep spaces  &quot;),
+        (b&quot;\tkeep tabs\t\r\n&quot;, &quot;\tkeep tabs\t&quot;),
+        (b&quot;line1\nline2\n&quot;, &quot;line1\nline2&quot;),
+        (&quot;sëcrét-🔑\r\n&quot;.encode(), &quot;sëcrét-🔑&quot;),
+    ],
+)
+def test_file_utf8_and_trailing_newline_stripping(
+    tmp_path, monkeypatch, raw_bytes, expected
+):
+    secret_file = tmp_path / &quot;secret.bin&quot;
+    secret_file.write_bytes(raw_bytes)
+
+    opt = click.Option([&quot;--secret&quot;], envvar=&quot;SECRET&quot;, envvar_file=True)
+    ctx = click.Context(click.Command(&quot;cli&quot;, params=[opt]))
+    monkeypatch.setenv(&quot;SECRET_FILE&quot;, str(secret_file))
+
+    assert opt.resolve_envvar_value(ctx) == expected
+
+
+def test_file_errors_raise_bad_parameter(runner, tmp_path, monkeypatch):
+    missing_path = tmp_path / &quot;missing.txt&quot;
+    dir_path = tmp_path / &quot;a_dir&quot;
+    dir_path.mkdir()
+    bad_utf8_path = tmp_path / &quot;bad_utf8.bin&quot;
+    bad_utf8_path.write_bytes(b&quot;\xff\xfe\x80\x81&quot;)
+    valid_path = tmp_path / &quot;valid.txt&quot;
+    valid_path.write_text(&quot;valid\n&quot;, encoding=&quot;utf-8&quot;)
+
+    opt = click.Option([&quot;--secret&quot;], envvar=&quot;MY_SECRET&quot;, envvar_file=True)
+    cmd = click.Command(&quot;cli&quot;, params=[opt])
+    ctx = click.Context(cmd)
+
+    # Missing file (OSError) raises BadParameter naming envvar and filepath.
+    monkeypatch.setenv(&quot;MY_SECRET_FILE&quot;, str(missing_path))
+    with pytest.raises(click.BadParameter) as exc_info:
+        opt.resolve_envvar_value(ctx)
+    err = exc_info.value
+    assert err.ctx is ctx
+    assert err.param is opt
+    assert &quot;MY_SECRET_FILE&quot; in err.message
+    assert str(missing_path) in err.message
+
+    # Directory path (OSError / IsADirectoryError) raises BadParameter naming
+    # envvar and filepath.
+    monkeypatch.setenv(&quot;MY_SECRET_FILE&quot;, str(dir_path))
+    with pytest.raises(click.BadParameter) as dir_exc_info:
+        opt.resolve_envvar_value(ctx)
+    assert dir_exc_info.value.ctx is ctx
+    assert dir_exc_info.value.param is opt
+    assert &quot;MY_SECRET_FILE&quot; in dir_exc_info.value.message
+    assert str(dir_path) in dir_exc_info.value.message
+
+    # Invalid UTF-8 (UnicodeDecodeError) raises BadParameter naming envvar and filepath.
+    monkeypatch.setenv(&quot;MY_SECRET_FILE&quot;, str(bad_utf8_path))
+    with pytest.raises(click.BadParameter) as dec_exc_info:
+        opt.resolve_envvar_value(ctx)
+    assert dec_exc_info.value.ctx is ctx
+    assert dec_exc_info.value.param is opt
+    assert &quot;MY_SECRET_FILE&quot; in dec_exc_info.value.message
+    assert str(bad_utf8_path) in dec_exc_info.value.message
+
+    # First non-empty file envvar failing raises BadParameter rather than
+    # falling through.
+    @click.command()
+    @click.option(&quot;--secret&quot;, envvar_file=[&quot;FIRST_FILE&quot;, &quot;SECOND_FILE&quot;])
+    def cli(secret):
+        click.echo(secret)
+
+    result = runner.invoke(
+        cli,
+        [],
+        env={
+            &quot;FIRST_FILE&quot;: str(missing_path),
+            &quot;SECOND_FILE&quot;: str(valid_path),
+        },
+    )
+    assert result.exit_code == 2
+    assert &quot;FIRST_FILE&quot; in result.output
+    assert str(missing_path) in result.output
+
+
+@pytest.mark.parametrize(&quot;empty_bytes&quot;, [b&quot;&quot;, b&quot;\n&quot;, b&quot;\r\n&quot;, b&quot;\n\r\n&quot;])
+def test_empty_file_content_treated_as_unset(
+    runner, tmp_path, monkeypatch, empty_bytes
+):
+    empty_file = tmp_path / &quot;empty.txt&quot;
+    empty_file.write_bytes(empty_bytes)
+    second_file = tmp_path / &quot;second.txt&quot;
+    second_file.write_text(&quot;from-second\n&quot;, encoding=&quot;utf-8&quot;)
+
+    # Single candidate: returns None when stripped content is empty.
+    param = _ConcreteParameter([&quot;--token&quot;], envvar=&quot;TOKEN&quot;, envvar_file=True)
+    ctx = click.Context(click.Command(&quot;cli&quot;, params=[param]))
+    monkeypatch.setenv(&quot;TOKEN_FILE&quot;, str(empty_file))
+    assert param.resolve_envvar_value(ctx) is None
+
+    # Multiple candidates: empty first file continues to subsequent candidate.
+    @click.command()
+    @click.option(&quot;--token&quot;, envvar=[&quot;FIRST_TOK&quot;, &quot;SECOND_TOK&quot;], envvar_file=True)
+    @click.option(&quot;--req&quot;, envvar=&quot;REQ_TOK&quot;, envvar_file=True, default=&quot;default-val&quot;)
+    def cli(token, req):
+        click.echo(f&quot;{token}|{req}&quot;)
+
+    res = runner.invoke(
+        cli,
+        [],
+        env={
+            &quot;FIRST_TOK_FILE&quot;: str(empty_file),
+            &quot;SECOND_TOK_FILE&quot;: str(second_file),
+            &quot;REQ_TOK_FILE&quot;: str(empty_file),
+        },
+    )
+    assert res.exit_code == 0
+    assert res.output == &quot;from-second|default-val\n&quot;
+
+    # Required parameter fails with MissingParameter if file content strips to empty.
+    @click.command()
+    @click.option(&quot;--must&quot;, envvar=&quot;MUST&quot;, envvar_file=True, required=True)
+    def req_cli(must):
+        click.echo(must)
+
+    res_req = runner.invoke(req_cli, [], env={&quot;MUST_FILE&quot;: str(empty_file)})
+    assert res_req.exit_code == 2
+    assert &quot;Missing option &#x27;--must&#x27;&quot; in res_req.output
+
+
+def test_space_only_file_is_not_empty(tmp_path, monkeypatch):
+    space_file = tmp_path / &quot;space.txt&quot;
+    space_file.write_text(&quot; \n&quot;, encoding=&quot;utf-8&quot;)
+
+    opt = click.Option([&quot;--token&quot;], envvar=&quot;TOKEN&quot;, envvar_file=True)
+    ctx = click.Context(click.Command(&quot;cli&quot;, params=[opt]))
+    monkeypatch.setenv(&quot;TOKEN_FILE&quot;, str(space_file))
+    assert opt.resolve_envvar_value(ctx) == &quot; &quot;
+
+
+def test_parameter_source_and_click_integration(runner, tmp_path):
+    port_file = tmp_path / &quot;port.txt&quot;
+    port_file.write_text(&quot;8080\n&quot;, encoding=&quot;utf-8&quot;)
+    multi_file = tmp_path / &quot;multi.txt&quot;
+    multi_file.write_text(&quot;alpha beta\n&quot;, encoding=&quot;utf-8&quot;)
+    flag_file = tmp_path / &quot;flag.txt&quot;
+    flag_file.write_text(&quot;true\n&quot;, encoding=&quot;utf-8&quot;)
+    arg_file = tmp_path / &quot;arg.txt&quot;
+    arg_file.write_text(&quot;pos-val\n&quot;, encoding=&quot;utf-8&quot;)
+    empty_file = tmp_path / &quot;empty.txt&quot;
+    empty_file.write_text(&quot;\n&quot;, encoding=&quot;utf-8&quot;)
+
+    @click.command()
+    @click.pass_context
+    @click.option(&quot;--port&quot;, type=int, envvar=&quot;PORT&quot;, envvar_file=True, default=3000)
+    @click.option(&quot;--items&quot;, nargs=2, envvar=&quot;ITEMS&quot;, envvar_file=True)
+    @click.option(&quot;--debug&quot;, is_flag=True, envvar=&quot;DEBUG&quot;, envvar_file=True)
+    @click.option(&quot;--empty-opt&quot;, envvar=&quot;EMPTY_OPT&quot;, envvar_file=True, default=&quot;def&quot;)
+    @click.argument(&quot;target&quot;, envvar=&quot;TARGET&quot;, envvar_file=True)
+    def cli(ctx, port, items, debug, empty_opt, target):
+        return {
+            &quot;port&quot;: port,
+            &quot;port_source&quot;: ctx.get_parameter_source(&quot;port&quot;),
+            &quot;items&quot;: items,
+            &quot;items_source&quot;: ctx.get_parameter_source(&quot;items&quot;),
+            &quot;debug&quot;: debug,
+            &quot;debug_source&quot;: ctx.get_parameter_source(&quot;debug&quot;),
+            &quot;empty_opt&quot;: empty_opt,
+            &quot;empty_opt_source&quot;: ctx.get_parameter_source(&quot;empty_opt&quot;),
+            &quot;target&quot;: target,
+            &quot;target_source&quot;: ctx.get_parameter_source(&quot;target&quot;),
+        }
+
+    result = runner.invoke(
+        cli,
+        [],
+        standalone_mode=False,
+        default_map={&quot;port&quot;: 4000},
+        env={
+            &quot;PORT_FILE&quot;: str(port_file),
+            &quot;ITEMS_FILE&quot;: str(multi_file),
+            &quot;DEBUG_FILE&quot;: str(flag_file),
+            &quot;EMPTY_OPT_FILE&quot;: str(empty_file),
+            &quot;TARGET_FILE&quot;: str(arg_file),
+        },
+    )
+    assert result.exit_code == 0
+    assert result.return_value == {
+        &quot;port&quot;: 8080,
+        &quot;port_source&quot;: ParameterSource.ENVIRONMENT,
+        &quot;items&quot;: (&quot;alpha&quot;, &quot;beta&quot;),
+        &quot;items_source&quot;: ParameterSource.ENVIRONMENT,
+        &quot;debug&quot;: True,
+        &quot;debug_source&quot;: ParameterSource.ENVIRONMENT,
+        &quot;empty_opt&quot;: &quot;def&quot;,
+        &quot;empty_opt_source&quot;: ParameterSource.DEFAULT,
+        &quot;target&quot;: &quot;pos-val&quot;,
+        &quot;target_source&quot;: ParameterSource.ENVIRONMENT,
+    }
+
+    # CLI argument overrides envvar_file and sets ParameterSource.COMMANDLINE.
+    result_cli = runner.invoke(
+        cli,
+        [&quot;--port&quot;, &quot;9090&quot;, &quot;cli-target&quot;],
+        standalone_mode=False,
+        env={
+            &quot;PORT_FILE&quot;: str(port_file),
+            &quot;ITEMS_FILE&quot;: str(multi_file),
+            &quot;DEBUG_FILE&quot;: str(flag_file),
+            &quot;TARGET_FILE&quot;: str(arg_file),
+        },
+    )
+    assert result_cli.exit_code == 0
+    assert result_cli.return_value[&quot;port&quot;] == 9090
+    assert result_cli.return_value[&quot;port_source&quot;] == ParameterSource.COMMANDLINE
+    assert result_cli.return_value[&quot;target&quot;] == &quot;cli-target&quot;
+    assert result_cli.return_value[&quot;target_source&quot;] == ParameterSource.COMMANDLINE
+</pre><h4>Reference solution</h4><pre>diff --git a/src/click/core.py b/src/click/core.py
+index e4b6b57..2bb57f1 100644
+--- a/src/click/core.py
++++ b/src/click/core.py
+@@ -235,6 +235,10 @@ class Context:
+                                from environment variables is disabled.  This
+                                does not affect manually set environment
+                                variables which are always read.
++    :param envvar_file_suffix: suffix appended to environment variable names
++                               to resolve secret files (for example ``&#x27;_FILE&#x27;``).
++                               Defaults to ``None``, and inherits from
++                               ``parent.envvar_file_suffix`` when ``None``.
+     :param default_map: a dictionary (like object) with default values
+                         for parameters.
+     :param terminal_width: the width of the terminal.  The default is
+@@ -334,6 +338,7 @@ class Context:
+     token_normalize_func: t.Callable[[str], str] | None
+     resilient_parsing: bool
+     auto_envvar_prefix: str | None
++    envvar_file_suffix: str | None
+     color: bool | None
+     show_default: bool | None
+     _close_callbacks: list[t.Callable[[], t.Any]]
+@@ -360,6 +365,7 @@ class Context:
+         token_normalize_func: t.Callable[[str], str] | None = None,
+         color: bool | None = None,
+         show_default: bool | None = None,
++        envvar_file_suffix: str | None = None,
+     ) -&gt; None:
+         #: the parent context or `None` if none exists.
+         self.parent = parent
+@@ -507,6 +513,12 @@ class Context:
+         #: Show option default values when formatting help text.
+         self.show_default = show_default
+ 
++        if envvar_file_suffix is None and parent is not None:
++            envvar_file_suffix = parent.envvar_file_suffix
++
++        #: Suffix appended to environment variable names for file-based values.
++        self.envvar_file_suffix = envvar_file_suffix
++
+         self._close_callbacks = []
+         self._depth = 0
+         self._parameter_source = {}
+@@ -2243,6 +2255,9 @@ class Parameter(ABC):
+     :param envvar: environment variable(s) that are used to provide a default value for
+         this parameter. This can be a string or a sequence of strings. If a sequence is
+         given, only the first non-empty environment variable is used for the parameter.
++    :param envvar_file: environment variable(s) pointing to a UTF-8 file containing
++        the parameter value, or ``True`` to derive file variable names by appending
++        ``ctx.envvar_file_suffix or &#x27;_FILE&#x27;`` to candidate direct envvar names.
+     :param shell_complete: A function that returns custom shell
+         completions. Used instead of the param&#x27;s type completion if
+         given. Takes ``ctx, param, incomplete`` and must return a list
+@@ -2319,6 +2334,7 @@ class Parameter(ABC):
+     is_eager: bool
+     metavar: str | None
+     envvar: str | cabc.Sequence[str] | None
++    envvar_file: bool | str | cabc.Sequence[str]
+     _custom_shell_complete: (
+         t.Callable[[Context, Parameter, str], list[CompletionItem] | list[str]] | None
+     )
+@@ -2352,6 +2368,7 @@ class Parameter(ABC):
+         | None = None,
+         deprecated: bool | str = False,
+         help: str | None = None,
++        envvar_file: bool | str | cabc.Sequence[str] = False,
+     ) -&gt; None:
+         self.name, self.opts, self.secondary_opts = self._parse_decls(
+             param_decls or (), expose_value
+@@ -2380,6 +2397,7 @@ class Parameter(ABC):
+         self.is_eager = is_eager
+         self.metavar = metavar
+         self.envvar = envvar
++        self.envvar_file = envvar_file
+         self._custom_shell_complete = shell_complete
+         self.deprecated = deprecated
+ 
+@@ -2699,22 +2717,33 @@ class Parameter(ABC):
+ 
+         return value
+ 
++    def _direct_envvars(self, ctx: Context) -&gt; tuple[str, ...]:
++        if not self.envvar:
++            return ()
++
++        if isinstance(self.envvar, str):
++            return (self.envvar,)
++
++        return tuple(e for e in self.envvar if e)
++
+     def resolve_envvar_value(self, ctx: Context) -&gt; str | None:
+         &quot;&quot;&quot;Returns the value found in the environment variable(s) attached to this
+-        parameter.
++        parameter, falling back to file-backed environment variables when configured
++        via :attr:`envvar_file` or :attr:`Context.envvar_file_suffix`.
+ 
+         Environment variables values are `always returned as strings
+         &lt;https://docs.python.org/3/library/os.html#os.environ&gt;`_.
+ 
+         This method returns ``None`` if:
+ 
+-        - the :attr:`envvar` property is not set on the :class:`Parameter`,
++        - no direct or file environment variable is configured,
+         - the environment variable is not found in the environment,
+-        - the variable is found in the environment but its value is empty (i.e. the
+-          environment variable is present but has an empty string).
++        - the variable is found in the environment but its value (or stripped file
++          content) is empty.
+ 
+-        If :attr:`envvar` is setup with multiple environment variables,
+-        then only the first non-empty value is returned.
++        If multiple environment variables are configured, only the first non-empty
++        value is returned. Direct environment variables take precedence over file
++        environment variables.
+ 
+         .. caution::
+ 
+@@ -2724,23 +2753,48 @@ class Parameter(ABC):
+ 
+         :meta private:
+         &quot;&quot;&quot;
+-        if not self.envvar:
+-            return None
++        direct_envvars = self._direct_envvars(ctx)
+ 
+-        if isinstance(self.envvar, str):
+-            rv = os.environ.get(self.envvar)
++        for envvar in direct_envvars:
++            rv = os.environ.get(envvar)
+ 
++            # Return the first non-empty direct environment variable value.
+             if rv:
+                 return rv
+-        else:
+-            for envvar in self.envvar:
+-                rv = os.environ.get(envvar)
+ 
+-                # Return the first non-empty value of the list of environment variables.
+-                if rv:
+-                    return rv
+-                # Else, absence of value is interpreted as an environment variable that
+-                # is not set, so proceed to the next one.
++        file_envvars: list[str] = []
++
++        if isinstance(self.envvar_file, str):
++            if self.envvar_file:
++                file_envvars.append(self.envvar_file)
++        elif isinstance(self.envvar_file, cabc.Sequence):
++            file_envvars.extend(e for e in self.envvar_file if e)
++
++        if self.envvar_file is True or ctx.envvar_file_suffix is not None:
++            suffix = ctx.envvar_file_suffix or &quot;_FILE&quot;
++            file_envvars.extend(f&quot;{envvar}{suffix}&quot; for envvar in direct_envvars)
++
++        for envvar in file_envvars:
++            filepath = os.environ.get(envvar)
++
++            if not filepath:
++                continue
++
++            try:
++                with open(filepath, encoding=&quot;utf-8&quot;) as f:
++                    rv = f.read().rstrip(&quot;\r\n&quot;)
++            except (OSError, UnicodeDecodeError) as e:
++                raise BadParameter(
++                    _(
++                        &quot;Could not read file {filepath!r} for environment variable&quot;
++                        &quot; {envvar!r}: {error}.&quot;
++                    ).format(filepath=filepath, envvar=envvar, error=e),
++                    ctx=ctx,
++                    param=self,
++                ) from e
++
++            if rv:
++                return rv
+ 
+         return None
+ 
+@@ -2999,6 +3053,7 @@ class Option(Parameter):
+         show_choices: bool = True,
+         show_envvar: bool = False,
+         deprecated: bool | str = False,
++        envvar_file: bool | str | cabc.Sequence[str] = False,
+         **attrs: t.Any,
+     ) -&gt; None:
+         super().__init__(
+@@ -3007,6 +3062,7 @@ class Option(Parameter):
+             multiple=multiple,
+             deprecated=deprecated,
+             help=help,
++            envvar_file=envv</pre></details><details class="card"><summary><b>click-help-formatter-write-table</b> <span class="cat">help-output</span>
+<span class="ok">Harbor: nop 0.0 / oracle 1.0</span><span class="meta">24 feature tests · 2434 regression tests ·
+mutants 13/16 · implementer agy · tests by agy · solve not measured</span></summary>
+<h4>Instruction (the only file the agent sees)</h4><div class="instr"># Multi-column ANSI-aware write_table on HelpFormatter
+
+Adds a write_table method to HelpFormatter that renders arbitrary N-column tables with optional headers, underline rules, per-column alignment, and ANSI-safe column measurement. Complements write_dl (which is restricted to two columns) for custom help and status output.
+
+## Public API
+- `HelpFormatter.write_table(self, rows: cabc.Iterable[cabc.Sequence[str]], headers: cabc.Sequence[str] | None = None, col_spacing: int = 2, align: cabc.Sequence[t.Literal[&#x27;left&#x27;, &#x27;right&#x27;, &#x27;center&#x27;]] | None = None, header_underline: str | None = &#x27;-&#x27;) -&gt; None`
+
+## Required behaviour
+1. Validates col_spacing &gt;= 1 (else ValueError) and every entry in align is in {&#x27;left&#x27;, &#x27;right&#x27;, &#x27;center&#x27;} (else ValueError).
+2. Materializes rows and determines column count from headers (if given) and max row length; if headers or align is given with length != column count (when column count &gt; 0), raises ValueError.
+3. Measures each column&#x27;s visible width using term_len across headers and padded rows (missing cells in shorter rows are treated as &#x27;&#x27;), respecting self.current_indent.
+4. If headers is provided, writes the aligned header line, and if header_underline is non-empty, writes an underline row using header_underline[0] repeated to each column&#x27;s width; each emitted line strips trailing spaces and ends with &#x27;\n&#x27;.
+5. If both rows and headers are empty, writes nothing to the buffer.
+
+## Notes
+Keep all existing behaviour unchanged. Follow the project&#x27;s existing style and add docstrings.
+</div>
+<h4>Hidden feature tests</h4><pre>import pytest
+
+import click
+
+
+
+
+def test_write_table_empty_and_headers_only():
+    for rows, headers in [
+        ([], None),
+        (iter([]), None),
+        ([], []),
+        ([], ()),
+    ]:
+        formatter = click.HelpFormatter()
+        formatter.write_table(rows, headers=headers)
+        assert formatter.getvalue() == &quot;&quot;
+
+    formatter_existing = click.HelpFormatter()
+    formatter_existing.write(&quot;before\n&quot;)
+    formatter_existing.write_table([], headers=())
+    assert formatter_existing.getvalue() == &quot;before\n&quot;
+
+    formatter_headers_only = click.HelpFormatter()
+    formatter_headers_only.write_table([], headers=[&quot;Col A&quot;, &quot;Col B&quot;])
+    assert formatter_headers_only.getvalue() == (
+        &quot;Col A  Col B\n&quot;
+        &quot;-----  -----\n&quot;
+    )
+
+
+def test_write_table_generator_and_shorter_rows_padded():
+    formatter = click.HelpFormatter()
+    rows = (row for row in [[&quot;a&quot;, &quot;b&quot;, &quot;c&quot;], [&quot;1&quot;], [&quot;x&quot;, &quot;yy&quot;]])
+    formatter.write_table(rows)
+    assert formatter.getvalue() == (
+        &quot;a  b   c\n&quot;
+        &quot;1\n&quot;
+        &quot;x  yy\n&quot;
+    )
+
+    formatter_with_headers = click.HelpFormatter()
+    formatter_with_headers.write_table(
+        (row for row in [(&quot;a&quot;,), (&quot;&quot;, &quot;b&quot;)]),
+        headers=(&quot;Col1&quot;, &quot;Col2&quot;, &quot;Col3&quot;),
+    )
+    assert formatter_with_headers.getvalue() == (
+        &quot;Col1  Col2  Col3\n&quot;
+        &quot;----  ----  ----\n&quot;
+        &quot;a\n&quot;
+        &quot;      b\n&quot;
+    )
+
+    formatter_zero_col = click.HelpFormatter()
+    formatter_zero_col.write_table([[&quot;1&quot;, &quot;&quot;]], headers=[&quot;A&quot;, &quot;&quot;])
+    assert formatter_zero_col.getvalue() == (
+        &quot;A\n&quot;
+        &quot;-\n&quot;
+        &quot;1\n&quot;
+    )
+
+
+@pytest.mark.parametrize(
+    (&quot;rows&quot;, &quot;kwargs&quot;),
+    [
+        ([[&quot;a&quot;, &quot;b&quot;]], {&quot;col_spacing&quot;: 0}),
+        ([[&quot;a&quot;, &quot;b&quot;]], {&quot;col_spacing&quot;: -1}),
+        ([], {&quot;col_spacing&quot;: 0}),
+        ([[&quot;a&quot;, &quot;b&quot;]], {&quot;align&quot;: [&quot;left&quot;, &quot;justify&quot;]}),
+        ([[&quot;a&quot;]], {&quot;align&quot;: [&quot;top&quot;]}),
+        ([[&quot;a&quot;]], {&quot;align&quot;: [&quot;LEFT&quot;]}),
+        ([[&quot;a&quot;]], {&quot;align&quot;: [&quot;&quot;]}),
+        ([], {&quot;align&quot;: [&quot;invalid&quot;]}),
+        ([[&quot;1&quot;, &quot;2&quot;, &quot;3&quot;]], {&quot;headers&quot;: [&quot;A&quot;, &quot;B&quot;]}),
+        ([[&quot;1&quot;, &quot;2&quot;]], {&quot;headers&quot;: []}),
+        ([[&quot;1&quot;, &quot;2&quot;, &quot;3&quot;]], {&quot;align&quot;: [&quot;left&quot;, &quot;right&quot;]}),
+        ([[&quot;1&quot;, &quot;2&quot;]], {&quot;align&quot;: [&quot;left&quot;, &quot;right&quot;, &quot;center&quot;]}),
+        ([[&quot;1&quot;]], {&quot;align&quot;: []}),
+        ([], {&quot;headers&quot;: [&quot;A&quot;, &quot;B&quot;], &quot;align&quot;: [&quot;left&quot;]}),
+        ([[&quot;1&quot;, &quot;2&quot;]], {&quot;headers&quot;: [&quot;A&quot;, &quot;B&quot;, &quot;C&quot;], &quot;align&quot;: [&quot;left&quot;, &quot;right&quot;]}),
+    ],
+)
+def test_write_table_validation_errors(rows, kwargs):
+    formatter = click.HelpFormatter()
+    with pytest.raises(ValueError):
+        formatter.write_table(rows, **kwargs)
+
+
+def test_write_table_alignment_and_col_spacing():
+    formatter_spacing = click.HelpFormatter()
+    formatter_spacing.write_table([[&quot;aa&quot;, &quot;b&quot;], [&quot;c&quot;, &quot;dd&quot;]], col_spacing=1)
+    assert formatter_spacing.getvalue() == (
+        &quot;aa b\n&quot;
+        &quot;c  dd\n&quot;
+    )
+
+    formatter_aligned = click.HelpFormatter()
+    formatter_aligned.write_table(
+        [[&quot;alpha&quot;, &quot;7&quot;, &quot;ok&quot;], [&quot;b&quot;, &quot;1234&quot;, &quot;done&quot;]],
+        headers=[&quot;Key&quot;, &quot;Count&quot;, &quot;Status&quot;],
+        align=(&quot;left&quot;, &quot;right&quot;, &quot;center&quot;),
+    )
+    assert formatter_aligned.getvalue() == (
+        &quot;Key    Count  Status\n&quot;
+        &quot;-----  -----  ------\n&quot;
+        &quot;alpha      7    ok\n&quot;
+        &quot;b       1234   done\n&quot;
+    )
+
+    formatter_center_mid = click.HelpFormatter()
+    formatter_center_mid.write_table(
+        [[&quot;hi&quot;, &quot;1&quot;], [&quot;longer&quot;, &quot;2&quot;]],
+        headers=[&quot;Mode&quot;, &quot;Val&quot;],
+        align=[&quot;center&quot;, &quot;left&quot;],
+    )
+    assert formatter_center_mid.getvalue() == (
+        &quot; Mode   Val\n&quot;
+        &quot;------  ---\n&quot;
+        &quot;  hi    1\n&quot;
+        &quot;longer  2\n&quot;
+    )
+
+
+def test_write_table_ansi_visible_width():
+    hdr_status = click.style(&quot;Status&quot;, bold=True)
+    ok = click.style(&quot;ok&quot;, fg=&quot;green&quot;)
+    fail = click.style(&quot;fail&quot;, fg=&quot;red&quot;, bold=True)
+    code_200 = click.style(&quot;200&quot;, fg=&quot;cyan&quot;)
+
+    formatter = click.HelpFormatter()
+    formatter.write_table(
+        [[&quot;api&quot;, ok, code_200], [&quot;worker&quot;, fail, &quot;5000&quot;]],
+        headers=[&quot;Service&quot;, hdr_status, &quot;Code&quot;],
+        align=[&quot;left&quot;, &quot;center&quot;, &quot;right&quot;],
+    )
+    rendered = formatter.getvalue()
+    assert rendered == (
+        f&quot;Service  {hdr_status}  Code\n&quot;
+        &quot;-------  ------  ----\n&quot;
+        f&quot;api        {ok}     {code_200}\n&quot;
+        f&quot;worker    {fail}   5000\n&quot;
+    )
+    assert click.unstyle(rendered) == (
+        &quot;Service  Status  Code\n&quot;
+        &quot;-------  ------  ----\n&quot;
+        &quot;api        ok     200\n&quot;
+        &quot;worker    fail   5000\n&quot;
+    )
+
+    formatter_trailing_ansi = click.HelpFormatter()
+    formatter_trailing_ansi.write_table([[ok], [&quot;longer&quot;]])
+    assert formatter_trailing_ansi.getvalue() == f&quot;{ok}\nlonger\n&quot;
+
+
+@pytest.mark.parametrize(
+    (&quot;header_underline&quot;, &quot;expected_lines&quot;),
+    [
+        (&quot;=&quot;, [&quot;A  BB&quot;, &quot;=  ==&quot;, &quot;1  2&quot;]),
+        (&quot;*+-&quot;, [&quot;A  BB&quot;, &quot;*  **&quot;, &quot;1  2&quot;]),
+        (&quot;&quot;, [&quot;A  BB&quot;, &quot;1  2&quot;]),
+        (None, [&quot;A  BB&quot;, &quot;1  2&quot;]),
+    ],
+)
+def test_write_table_header_underline_options(header_underline, expected_lines):
+    formatter = click.HelpFormatter()
+    formatter.write_table(
+        [[&quot;1&quot;, &quot;2&quot;]],
+        headers=[&quot;A&quot;, &quot;BB&quot;],
+        header_underline=header_underline,
+    )
+    assert formatter.getvalue().splitlines() == expected_lines
+
+    formatter_no_headers = click.HelpFormatter()
+    formatter_no_headers.write_table(
+        [[&quot;1&quot;, &quot;2&quot;]],
+        headers=None,
+        header_underline=&quot;=&quot;,
+    )
+    assert formatter_no_headers.getvalue() == &quot;1  2\n&quot;
+
+
+def test_write_table_respects_current_indent_and_section():
+    formatter = click.HelpFormatter(indent_increment=2)
+    with formatter.indentation():
+        with formatter.indentation():
+            formatter.write_table([[&quot;a&quot;, &quot;1&quot;], [&quot;bb&quot;, &quot;22&quot;]], headers=[&quot;K&quot;, &quot;V&quot;])
+
+    assert formatter.getvalue() == (
+        &quot;    K   V\n&quot;
+        &quot;    --  --\n&quot;
+        &quot;    a   1\n&quot;
+        &quot;    bb  22\n&quot;
+    )
+
+    section_formatter = click.HelpFormatter()
+    with section_formatter.section(&quot;Summary&quot;):
+        section_formatter.write_table(
+            [[&quot;ok&quot;, &quot;3&quot;], [&quot;warn&quot;, &quot;12&quot;]],
+            headers=[&quot;State&quot;, &quot;Count&quot;],
+            align=[&quot;left&quot;, &quot;right&quot;],
+        )
+
+    assert section_formatter.getvalue() == (
+        &quot;Summary:\n&quot;
+        &quot;  State  Count\n&quot;
+        &quot;  -----  -----\n&quot;
+        &quot;  ok         3\n&quot;
+        &quot;  warn      12\n&quot;
+    )
+
+
+</pre><h4>Reference solution</h4><pre>diff --git a/src/click/formatting.py b/src/click/formatting.py
+index c4aa2de..02d1b3c 100644
+--- a/src/click/formatting.py
++++ b/src/click/formatting.py
+@@ -1,6 +1,7 @@
+ from __future__ import annotations
+ 
+ import collections.abc as cabc
++import typing as t
+ from contextlib import contextmanager
+ from gettext import gettext as _
+ 
+@@ -11,7 +12,7 @@ from .parser import _split_opt
+ FORCED_WIDTH: int | None = None
+ 
+ 
+-def measure_table(rows: cabc.Iterable[tuple[str, str]]) -&gt; tuple[int, ...]:
++def measure_table(rows: cabc.Iterable[cabc.Sequence[str]]) -&gt; tuple[int, ...]:
+     widths: dict[int, int] = {}
+ 
+     for row in rows:
+@@ -22,7 +23,7 @@ def measure_table(rows: cabc.Iterable[tuple[str, str]]) -&gt; tuple[int, ...]:
+ 
+ 
+ def iter_rows(
+-    rows: cabc.Iterable[tuple[str, str]], col_count: int
++    rows: cabc.Iterable[tuple[str, ...]], col_count: int
+ ) -&gt; cabc.Iterator[tuple[str, ...]]:
+     for row in rows:
+         yield row + (&quot;&quot;,) * (col_count - len(row))
+@@ -270,6 +271,79 @@ class HelpFormatter:
+             else:
+                 self.write(&quot;\n&quot;)
+ 
++    def write_table(
++        self,
++        rows: cabc.Iterable[cabc.Sequence[str]],
++        headers: cabc.Sequence[str] | None = None,
++        col_spacing: int = 2,
++        align: cabc.Sequence[t.Literal[&quot;left&quot;, &quot;right&quot;, &quot;center&quot;]] | None = None,
++        header_underline: str | None = &quot;-&quot;,
++    ) -&gt; None:
++        &quot;&quot;&quot;Writes an N-column table into the buffer.
++
++        :param rows: an iterable of row sequences containing cell strings.
++        :param headers: optional sequence of column header strings.
++        :param col_spacing: the number of spaces between columns (&gt;= 1).
++        :param align: optional per-column alignment (``&#x27;left&#x27;``,
++                      ``&#x27;right&#x27;``, or ``&#x27;center&#x27;``).
++        :param header_underline: character used to underline headers, or
++                                 ``None`` / ``&quot;&quot;`` to omit the underline.
++        &quot;&quot;&quot;
++        if col_spacing &lt; 1:
++            raise ValueError(&quot;&#x27;col_spacing&#x27; must be &gt;= 1.&quot;)
++
++        if align is not None:
++            for item in align:
++                if item not in (&quot;left&quot;, &quot;right&quot;, &quot;center&quot;):
++                    raise ValueError(
++                        f&quot;Invalid alignment {item!r}; expected &#x27;left&#x27;, &#x27;right&#x27;, or &#x27;center&#x27;.&quot;
++                    )
++
++        mat_rows = [tuple(row) for row in rows]
++        col_count = max((len(row) for row in mat_rows), default=0)
++        if headers is not None:
++            col_count = max(col_count, len(headers))
++
++        if col_count == 0:
++            return
++
++        if headers is not None and len(headers) != col_count:
++            raise ValueError(f&quot;Expected {col_count} headers, got {len(headers)}.&quot;)
++
++        if align is not None and len(align) != col_count:
++            raise ValueError(f&quot;Expected {col_count} alignments, got {len(align)}.&quot;)
++
++        all_rows = [tuple(headers), *mat_rows] if headers is not None else mat_rows
++        widths = measure_table(all_rows)
++        alignments = align if align is not None else (&quot;left&quot;,) * col_count
++        indent = &quot; &quot; * self.current_indent
++        gap = &quot; &quot; * col_spacing
++
++        def _write_row(row: cabc.Sequence[str]) -&gt; None:
++            cells: list[str] = []
++            for cell, width, mode in zip(row, widths, alignments, strict=True):
++                pad = width - term_len(cell)
++                if pad &lt;= 0:
++                    cells.append(cell)
++                elif mode == &quot;right&quot;:
++                    cells.append(f&quot;{&#x27; &#x27; * pad}{cell}&quot;)
++                elif mode == &quot;center&quot;:
++                    left = pad // 2
++                    cells.append(f&quot;{&#x27; &#x27; * left}{cell}{&#x27; &#x27; * (pad - left)}&quot;)
++                else:
++                    cells.append(f&quot;{cell}{&#x27; &#x27; * pad}&quot;)
++
++            line = f&quot;{indent}{gap.join(cells)}&quot;.rstrip(&quot; &quot;)
++            self.write(f&quot;{line}\n&quot;)
++
++        if headers is not None:
++            _write_row(headers)
++            if header_underline:
++                _write_row([header_underline[0] * width for width in widths])
++
++        for row in iter_rows(mat_rows, col_count):
++            _write_row(row)
++
+     @contextmanager
+     def section(self, name: str) -&gt; cabc.Generator[None]:
+         &quot;&quot;&quot;Helpful context manager that writes a paragraph, a heading,
+</pre></details><details class="card"><summary><b>click-option-multiple-bounds</b> <span class="cat">option-rules</span>
+<span class="ok">Harbor: nop 0.0 / oracle 1.0</span><span class="meta">25 feature tests · 2434 regression tests ·
+mutants 12/16 · implementer agy · tests by agy · solve not measured</span></summary>
+<h4>Instruction (the only file the agent sees)</h4><div class="instr"># Occurrence count bounds for multiple=True options
+
+Adds min_multiple and max_multiple parameters to Option to enforce minimum and maximum repetition counts on options with multiple=True. Works uniformly across command-line flags, environment variables, default_map entries, and defaults.
+
+## Public API
+- `Option(..., min_multiple: int | None = None, max_multiple: int | None = None)`
+- `Option.min_multiple: int | None`
+- `Option.max_multiple: int | None`
+
+## Required behaviour
+1. Option._validate raises TypeError if min_multiple is not None or max_multiple is not None while self.multiple is False.
+2. Option._validate raises ValueError if min_multiple &lt; 0, max_multiple &lt; 0, or (min_multiple is not None and max_multiple is not None and min_multiple &gt; max_multiple).
+3. In Option.process_value (skipped when ctx.resilient_parsing is True), after type_cast_value produces the tuple of values, checks len(value) &lt; self.min_multiple and len(value) &gt; self.max_multiple; violations raise BadParameter(message, ctx=ctx, param=self) stating the expected bound and received count.
+4. If required=True and no values are given, MissingParameter continues to take precedence when value_is_missing(value) is True; if required=False and min_multiple &gt;= 1 with no values provided, BadParameter is raised.
+
+## Notes
+Keep all existing behaviour unchanged. Follow the project&#x27;s existing style and add docstrings.
+</div>
+<h4>Hidden feature tests</h4><pre>import pytest
+
+import click
+
+
+def _error_line(output: str) -&gt; str:
+    for line in output.splitlines():
+        if line.startswith(&quot;Error: &quot;):
+            return line
+    raise AssertionError(f&quot;No &#x27;Error: &#x27; line found in output:\n{output}&quot;)
+
+
+def test_option_multiple_bounds_public_attributes():
+    opt_default = click.Option([&quot;--item&quot;], multiple=True)
+    assert opt_default.min_multiple is None
+    assert opt_default.max_multiple is None
+
+    opt_non_multiple = click.Option([&quot;--single&quot;])
+    assert opt_non_multiple.min_multiple is None
+    assert opt_non_multiple.max_multiple is None
+
+    opt_bounded = click.Option(
+        [&quot;--item&quot;], multiple=True, min_multiple=1, max_multiple=3
+    )
+    assert opt_bounded.min_multiple == 1
+    assert opt_bounded.max_multiple == 3
+
+    @click.command()
+    @click.option(&quot;--item&quot;, multiple=True, min_multiple=0, max_multiple=2)
+    def cli(item):
+        return item
+
+    param = cli.params[0]
+    assert isinstance(param, click.Option)
+    assert param.min_multiple == 0
+    assert param.max_multiple == 2
+
+
+@pytest.mark.parametrize(
+    &quot;kwargs&quot;,
+    [
+        {&quot;min_multiple&quot;: 1},
+        {&quot;max_multiple&quot;: 2},
+        {&quot;min_multiple&quot;: 0},
+        {&quot;max_multiple&quot;: 0},
+        {&quot;min_multiple&quot;: 1, &quot;max_multiple&quot;: 2},
+        {&quot;multiple&quot;: False, &quot;min_multiple&quot;: 1},
+        {&quot;multiple&quot;: False, &quot;max_multiple&quot;: 1},
+    ],
+)
+def test_option_bounds_require_multiple_true(kwargs):
+    with pytest.raises(TypeError):
+        click.Option([&quot;--item&quot;], **kwargs)
+
+
+@pytest.mark.parametrize(
+    &quot;kwargs&quot;,
+    [
+        {&quot;min_multiple&quot;: -1},
+        {&quot;max_multiple&quot;: -1},
+        {&quot;min_multiple&quot;: -2, &quot;max_multiple&quot;: -1},
+        {&quot;min_multiple&quot;: 3, &quot;max_multiple&quot;: 2},
+        {&quot;min_multiple&quot;: 1, &quot;max_multiple&quot;: 0},
+    ],
+)
+def test_option_bounds_invalid_values(kwargs):
+    with pytest.raises(ValueError):
+        click.Option([&quot;--item&quot;], multiple=True, **kwargs)
+
+
+@pytest.mark.parametrize(
+    &quot;kwargs&quot;,
+    [
+        {&quot;min_multiple&quot;: 0},
+        {&quot;max_multiple&quot;: 0},
+        {&quot;min_multiple&quot;: 0, &quot;max_multiple&quot;: 0},
+        {&quot;min_multiple&quot;: 2, &quot;max_multiple&quot;: 2},
+        {&quot;min_multiple&quot;: 2, &quot;max_multiple&quot;: None},
+        {&quot;min_multiple&quot;: None, &quot;max_multiple&quot;: 2},
+    ],
+)
+def test_option_bounds_valid_edge_configurations(kwargs):
+    opt = click.Option([&quot;--item&quot;], multiple=True, **kwargs)
+    assert opt.min_multiple == kwargs.get(&quot;min_multiple&quot;)
+    assert opt.max_multiple == kwargs.get(&quot;max_multiple&quot;)
+
+
+@pytest.mark.parametrize(
+    (&quot;args&quot;, &quot;expected&quot;),
+    [
+        ([&quot;-m&quot;, &quot;a&quot;, &quot;-m&quot;, &quot;b&quot;], (&quot;a&quot;, &quot;b&quot;)),
+        ([&quot;-m&quot;, &quot;a&quot;, &quot;-m&quot;, &quot;b&quot;, &quot;-m&quot;, &quot;c&quot;], (&quot;a&quot;, &quot;b&quot;, &quot;c&quot;)),
+    ],
+)
+def test_cli_flag_bounds_valid(runner, args, expected):
+    @click.command()
+    @click.option(&quot;-m&quot;, &quot;--message&quot;, multiple=True, min_multiple=2, max_multiple=3)
+    def cli(message):
+        return message
+
+    result = runner.invoke(cli, args, standalone_mode=False)
+    assert result.exception is None
+    assert result.return_value == expected
+
+
+@pytest.mark.parametrize(
+    (&quot;args&quot;, &quot;expected_bound&quot;, &quot;received_count&quot;),
+    [
+        ([], 2, 0),
+        ([&quot;-m&quot;, &quot;a&quot;], 2, 1),
+        ([&quot;-m&quot;, &quot;a&quot;, &quot;-m&quot;, &quot;b&quot;, &quot;-m&quot;, &quot;c&quot;, &quot;-m&quot;, &quot;d&quot;], 3, 4),
+    ],
+)
+def test_cli_flag_bounds_violations(runner, args, expected_bound, received_count):
+    @click.command()
+    @click.option(&quot;-m&quot;, &quot;--message&quot;, multiple=True, min_multiple=2, max_multiple=3)
+    def cli(message):
+        return message
+
+    result = runner.invoke(cli, args)
+    assert result.exit_code == 2
+    assert isinstance(result.exception, SystemExit)
+    err = _error_line(result.output)
+    assert err.startswith(&quot;Error: Invalid value for &#x27;-m&#x27; / &#x27;--message&#x27;:&quot;)
+    assert str(expected_bound) in err
+    assert str(received_count) in err
+
+
+def test_cli_max_multiple_zero_and_exact_bounds(runner):
+    @click.command()
+    @click.option(&quot;--zero&quot;, multiple=True, max_multiple=0)
+    @click.option(&quot;--exact&quot;, multiple=True, min_multiple=2, max_multiple=2)
+    def cli(zero, exact):
+        return zero, exact
+
+    result = runner.invoke(
+        cli, [&quot;--exact&quot;, &quot;a&quot;, &quot;--exact&quot;, &quot;b&quot;], standalone_mode=False
+    )
+    assert result.exception is None
+    assert result.return_value == ((), (&quot;a&quot;, &quot;b&quot;))
+
+    bad_zero = runner.invoke(cli, [&quot;--zero&quot;, &quot;x&quot;, &quot;--exact&quot;, &quot;a&quot;, &quot;--exact&quot;, &quot;b&quot;])
+    assert bad_zero.exit_code == 2
+    err_zero = _error_line(bad_zero.output)
+    assert err_zero.startswith(&quot;Error: Invalid value for &#x27;--zero&#x27;:&quot;)
+    assert &quot;0&quot; in err_zero
+    assert &quot;1&quot; in err_zero
+
+    bad_exact_low = runner.invoke(cli, [&quot;--exact&quot;, &quot;a&quot;])
+    assert bad_exact_low.exit_code == 2
+    err_low = _error_line(bad_exact_low.output)
+    assert err_low.startswith(&quot;Error: Invalid value for &#x27;--exact&#x27;:&quot;)
+    assert &quot;2&quot; in err_low
+    assert &quot;1&quot; in err_low
+
+    bad_exact_high = runner.invoke(
+        cli, [&quot;--exact&quot;, &quot;a&quot;, &quot;--exact&quot;, &quot;b&quot;, &quot;--exact&quot;, &quot;c&quot;]
+    )
+    assert bad_exact_high.exit_code == 2
+    err_high = _error_line(bad_exact_high.output)
+    assert err_high.startswith(&quot;Error: Invalid value for &#x27;--exact&#x27;:&quot;)
+    assert &quot;2&quot; in err_high
+    assert &quot;3&quot; in err_high
+
+
+def test_cli_boolean_flag_multiple_bounds(runner):
+    @click.command()
+    @click.option(&quot;-f&quot;, is_flag=True, multiple=True, min_multiple=1, max_multiple=2)
+    def cli(f):
+        return f
+
+    res_none = runner.invoke(cli, [])
+    assert res_none.exit_code == 2
+    err_none = _error_line(res_none.output)
+    assert err_none.startswith(&quot;Error: Invalid value for &#x27;-f&#x27;:&quot;)
+    assert &quot;1&quot; in err_none
+    assert &quot;0&quot; in err_none
+
+    res_one = runner.invoke(cli, [&quot;-f&quot;], standalone_mode=False)
+    assert res_one.exception is None
+    assert res_one.return_value == (True,)
+
+    res_two = runner.invoke(cli, [&quot;-f&quot;, &quot;-f&quot;], standalone_mode=False)
+    assert res_two.exception is None
+    assert res_two.return_value == (True, True)
+
+    res_three = runner.invoke(cli, [&quot;-f&quot;, &quot;-f&quot;, &quot;-f&quot;])
+    assert res_three.exit_code == 2
+    err_three = _error_line(res_three.output)
+    assert err_three.startswith(&quot;Error: Invalid value for &#x27;-f&#x27;:&quot;)
+    assert &quot;2&quot; in err_three
+    assert &quot;3&quot; in err_three
+
+
+def test_nargs_counts_repetitions_not_elements(runner):
+    @click.command()
+    @click.option(
+        &quot;--pair&quot;,
+        nargs=2,
+        type=click.INT,
+        multiple=True,
+        min_multiple=1,
+        max_multiple=2,
+    )
+    def cli(pair):
+        return pair
+
+    res_empty = runner.invoke(cli, [])
+    assert res_empty.exit_code == 2
+    err_empty = _error_line(res_empty.output)
+    assert err_empty.startswith(&quot;Error: Invalid value for &#x27;--pair&#x27;:&quot;)
+    assert &quot;1&quot; in err_empty
+    assert &quot;0&quot; in err_empty
+
+    res_one = runner.invoke(cli, [&quot;--pair&quot;, &quot;1&quot;, &quot;2&quot;], standalone_mode=False)
+    assert res_one.exception is None
+    assert res_one.return_value == ((1, 2),)
+
+    res_two = runner.invoke(
+        cli, [&quot;--pair&quot;, &quot;1&quot;, &quot;2&quot;, &quot;--pair&quot;, &quot;3&quot;, &quot;4&quot;], standalone_mode=False
+    )
+    assert res_two.exception is None
+    assert res_two.return_value == ((1, 2), (3, 4))
+
+    res_three = runner.invoke(
+        cli, [&quot;--pair&quot;, &quot;1&quot;, &quot;2&quot;, &quot;--pair&quot;, &quot;3&quot;, &quot;4&quot;, &quot;--pair&quot;, &quot;5&quot;, &quot;6&quot;]
+    )
+    assert res_three.exit_code == 2
+    err_three = _error_line(res_three.output)
+    assert err_three.startswith(&quot;Error: Invalid value for &#x27;--pair&#x27;:&quot;)
+    assert &quot;2&quot; in err_three
+    assert &quot;3&quot; in err_three
+
+
+def test_envvar_bounds(runner):
+    @click.command()
+    @click.option(
+        &quot;--item&quot;, envvar=&quot;ITEMS&quot;, multiple=True, min_multiple=2, max_multiple=3
+    )
+    def cli(item):
+        return item
+
+    res_low = runner.invoke(cli, [], env={&quot;ITEMS&quot;: &quot;a&quot;})
+    assert res_low.exit_code == 2
+    err_low = _error_line(res_low.output)
+    assert err_low.startswith(&quot;Error: Invalid value for &#x27;--item&#x27;:&quot;)
+    assert &quot;2&quot; in err_low
+    assert &quot;1&quot; in err_low
+
+    res_empty = runner.invoke(cli, [], env={&quot;ITEMS&quot;: &quot;&quot;})
+    assert res_empty.exit_code == 2
+    err_empty = _error_line(res_empty.output)
+    assert err_empty.startswith(&quot;Error: Invalid value for &#x27;--item&#x27;:&quot;)
+    assert &quot;2&quot; in err_empty
+    assert &quot;0&quot; in err_empty
+
+    res_ok = runner.invoke(cli, [], env={&quot;ITEMS&quot;: &quot;a b&quot;}, standalone_mode=False)
+    assert res_ok.exception is None
+    assert res_ok.return_value == (&quot;a&quot;, &quot;b&quot;)
+
+    res_ok_max = runner.invoke(
+        cli, [], env={&quot;ITEMS&quot;: &quot;a b c&quot;}, standalone_mode=False
+    )
+    assert res_ok_max.exception is None
+    assert res_ok_max.return_value == (&quot;a&quot;, &quot;b&quot;, &quot;c&quot;)
+
+    res_high = runner.invoke(cli, [], env={&quot;ITEMS&quot;: &quot;a b c d&quot;})
+    assert res_high.exit_code == 2
+    err_high = _error_line(res_high.output)
+    assert err_high.startswith(&quot;Error: Invalid value for &#x27;--item&#x27;:&quot;)
+    assert &quot;3&quot; in err_high
+    assert &quot;4&quot; in err_high
+
+    res_override = runner.invoke(
+        cli,
+        [&quot;--item&quot;, &quot;x&quot;, &quot;--item&quot;, &quot;y&quot;],
+        env={&quot;ITEMS&quot;: &quot;a b c d&quot;},
+        standalone_mode=False,
+    )
+    assert res_override.exception is None
+    assert res_override.return_value == (&quot;x&quot;, &quot;y&quot;)
+
+    @click.command()
+    @click.option(&quot;--tag&quot;, multiple=True, min_multiple=2, max_multiple=2)
+    def auto_cli(tag):
+        return tag
+
+    res_auto_bad = runner.invoke(
+        auto_cli, [], auto_envvar_prefix=&quot;APP&quot;, env={&quot;APP_TAG&quot;: &quot;onlyone&quot;}
+    )
+    assert res_auto_bad.exit_code == 2
+    err_auto = _error_line(res_auto_bad.output)
+    assert err_auto.startswith(&quot;Error: Invalid value for &#x27;--tag&#x27;:&quot;)
+    assert &quot;2&quot; in err_auto
+    assert &quot;1&quot; in err_auto
+
+    res_auto_ok = runner.invoke(
+        auto_cli,
+        [],
+        auto_envvar_prefix=&quot;APP&quot;,
+        env={&quot;APP_TAG&quot;: &quot;one two&quot;},
+        standalone_mode=False,
+    )
+    assert res_auto_ok.exception is None
+    assert res_auto_ok.return_value == (&quot;one&quot;, &quot;two&quot;)
+
+
+def test_default_map_bounds(runner):
+    @click.command()
+    @click.option(&quot;--item&quot;, multiple=True, min_multiple=2, max_multiple=3)
+    def cli(item):
+        return item
+
+    res_empty = runner.invoke(cli, [], default_map={&quot;item&quot;: []})
+    assert res_empty.exit_code == 2
+    err_empty = _error_line(res_empty.output)
+    assert err_empty.startswith(&quot;Error: Invalid value for &#x27;--item&#x27;:&quot;)
+    assert &quot;2&quot; in err_empty
+    assert &quot;0&quot; in err_empty
+
+    res_low = runner.invoke(cli, [], default_map={&quot;item&quot;: [&quot;a&quot;]})
+    assert res_low.exit_code == 2
+    err_low = _error_line(res_low.output)
+    assert err_low.startswith(&quot;Error: Invalid value for &#x27;--item&#x27;:&quot;)
+    assert &quot;2&quot; in err_low
+    assert &quot;1&quot; in err_low
+
+    res_ok = runner.invoke(
+        cli, [], default_map={&quot;item&quot;: [&quot;a&quot;, &quot;b&quot;]}, standalone_mode=False
+    )
+    assert res_ok.exception is None
+    assert res_ok.return_value == (&quot;a&quot;, &quot;b&quot;)
+
+    res_high = runner.invoke(cli, [], default_map={&quot;item&quot;: [&quot;a&quot;, &quot;b&quot;, &quot;c&quot;, &quot;d&quot;]})
+    assert res_high.exit_code == 2
+    err_high = _error_line(res_high.output)
+    assert err_high.startswith(&quot;Error: Invalid value for &#x27;--item&#x27;:&quot;)
+    assert &quot;3&quot; in err_high
+    assert &quot;4&quot; in err_high
+
+    res_override = runner.invoke(
+        cli,
+        [&quot;--item&quot;, &quot;x&quot;, &quot;--item&quot;, &quot;y&quot;],
+        default_map={&quot;item&quot;: [&quot;a&quot;, &quot;b&quot;, &quot;c&quot;, &quot;d&quot;]},
+        standalone_mode=False,
+    )
+    assert res_override.exception is None
+    assert res_override.return_value == (&quot;x&quot;, &quot;y&quot;)
+
+
+def test_default_bounds(runner):
+    @click.command()
+    @click.option(
+        &quot;--item&quot;, default=[&quot;a&quot;], multiple=True, min_multiple=2, max_multiple=3
+    )
+    def cli_low(item):
+        return item
+
+    res_low = runner.invoke(cli_low, [])
+    assert res_low.exit_code == 2
+    err_low = _error_line(res_low.output)
+    assert err_low.startswith(&quot;Error: Invalid value for &#x27;--item&#x27;:&quot;)
+    assert &quot;2&quot; in err_low
+    assert &quot;1&quot; in err_low
+
+    @click.command()
+    @click.option(
+        &quot;--item&quot;,
+        default=lambda: [&quot;a&quot;, &quot;b&quot;, &quot;c&quot;],
+        multiple=True,
+        min_multiple=1,
+        max_multiple=2,
+    )
+    def cli_high(item):
+        return item
+
+    res_high = runner.invoke(cli_high, [])
+    assert res_high.exit_code == 2
+    err_high = _error_line(res_high.output)
+    assert err_high.startswith(&quot;Error: Invalid value for &#x27;--item&#x27;:&quot;)
+    assert &quot;2&quot; in err_high
+    assert &quot;3&quot; in err_high
+
+    res_override = runner.invoke(cli_high, [&quot;--item&quot;, &quot;x&quot;], standalone_mode=False)
+    assert res_override.exception is None
+    assert res_override.return_value == (&quot;x&quot;,)
+
+    @click.command()
+    @click.option(
+        &quot;--item&quot;, default=(&quot;a&quot;, &quot;b&quot;), multiple=True, min_multiple=2, max_multiple=2
+    )
+    def cli_ok(item):
+        return item
+
+    res_ok = runner.invoke(cli_ok, [], standalone_mode=False)
+    assert res_ok.exception is None
+    assert res_ok.return_value == (&quot;a&quot;, &quot;b&quot;)
+
+
+
+
+def test_process_value_contract_and_resilient_parsing(runner):
+    opt = click.Option([&quot;--item&quot;], multiple=True, min_multiple=2, max_multiple=3)
+    cmd = click.Command(&quot;cli&quot;, params=[opt])
+    ctx = click.Context(cmd)
+
+    with pytest.raises(click.BadParameter) as low_exc:
+        opt.process_value(ctx, (&quot;a&quot;,))
+    assert not isinstance(low_exc.value, click.MissingParameter)
+    assert low_exc.value.ctx is ctx
+    assert low_exc.value.param is opt
+    assert &quot;2&quot; in low_exc.value.message
+    assert &quot;1&quot; in low_exc.value.message
+
+    with pytest.raises(click.BadParameter) as empty_exc:
+        opt.process_value(ctx, None)
+    assert not isinstance(empty_exc.value, click.MissingParameter)
+    assert empty_exc.value.ctx is ctx
+    assert empty_exc.value.param is opt
+    assert &quot;2&quot; in empty_exc.value.message
+    assert &quot;0&quot; in empty_exc.value.message
+
+    with pytest.raises(click.BadParameter) as high_exc:
+        opt.process_value(ctx, (&quot;a&quot;, &quot;b&quot;, &quot;c&quot;, &quot;d&quot;))
+    assert not isinstance(high_exc.value, click.MissingParameter)
+    assert high_exc.value.ctx is ctx
+    assert high_exc.value.param is opt
+    assert &quot;3&quot; in high_exc.value.message
+    assert &quot;4&quot; in high_exc.value.message
+
+    req_opt = click.Option(
+        [&quot;--item&quot;], multiple=True, required=True, min_multiple=2, max_multiple=3
+    )
+    with pytest.raises(click.MissingParameter):
+        req_opt.process_value(ctx, ())
+    with pytest.raises(click.MissingParameter):
+        req_opt.process_value(ctx, None)
+
+    # Resilient parsing skips bounds checks in Option.process_value.
+    resilient_ctx = click.Context(cmd, resilient_parsing=True)
+    assert opt.process_value(resilient_ctx, (&quot;a&quot;,)) == (&quot;a&quot;,)
+    assert opt.process_value(resilient_ctx, (&quot;a&quot;, &quot;b&quot;, &quot;c&quot;, &quot;d&quot;)) == (
+        &quot;a&quot;,
+        &quot;b&quot;,
+        &quot;c&quot;,
+        &quot;d&quot;,
+    )
+    assert opt.process_value(resilient_ctx, ()) == ()
+
+    parsed_ctx = cmd.make_context(&quot;cli&quot;, [&quot;--item&quot;, &quot;a&quot;], resilient_parsing=True)
+    assert parsed_ctx.params[&quot;item&quot;] == (&quot;a&quot;,)
+
+    # Help output works even when default violates bounds.
+    @click.command()
+    @click.option(&quot;--item&quot;, default=[&quot;a&quot;], multiple=True, min_multiple=2)
+    def help_cmd(item):
+        return item
+
+    help_result = runner.invoke(help_cmd, [&quot;--help&quot;])
+    assert help_result.exit_code == 0
+    assert &quot;--item&quot; in help_result.output
+
+
+def test_type_cast_and_callback_ordering(runner):
+    calls = []
+
+    def transform(ctx, param, value):
+        calls.append(value)
+        return &quot;|&quot;.join(str(v) for v in value)
+
+    @click.command()
+    @click.option(
+        &quot;--num&quot;,
+        type=click.INT,
+        multiple=True,
+        min_multiple=2,
+        max_multiple=2,
+        callback=transform,
+    )
+    def cli(num):
+        return num
+
+    # Type casting fails before bounds check when an element cannot be converted.
+    bad_type = runner.invoke(cli, [&quot;--num&quot;, &quot;not-an-int&quot;])
+    assert bad_type.exit_code == 2
+    assert &quot;&#x27;not-an-int&#x27; is not a valid integer.&quot; in bad_type.output
+    assert calls == []
+
+    # Bounds violation happens before callback is invoked.
+    bad_count = runner.invoke(cli, [&quot;--num&quot;, &quot;1&quot;])
+    assert bad_count.exit_code == 2
+    err_count = _error_line(bad_count.output)
+    assert err_count.startswith(&quot;Error: Invalid value for &#x27;--num&#x27;:&quot;)
+    assert &quot;2&quot; in err_count
+    assert &quot;1&quot; in err_count
+    assert calls == []
+
+    # Valid count invokes callback with the typed tuple and preserves callback result.
+    good = runner.invoke(cli, [&quot;--num&quot;, &quot;1&quot;, &quot;--num&quot;, &quot;2&quot;], standalone_mode=False)
+    assert good.exception is None
+    assert calls == [(1, 2)]
+    assert good.return_value == &quot;1|2&quot;
+</pre><h4>Reference solution</h4><pre>diff --git a/src/click/core.py b/src/click/core.py
+index e4b6b57..b343d01 100644
+--- a/src/click/core.py
++++ b/src/click/core.py
+@@ -2637,19 +2637,7 @@ class Parameter(ABC):
+ 
+         return False
+ 
+-    def process_value(self, ctx: Context, value: t.Any) -&gt; t.Any:
+-        &quot;&quot;&quot;Process the value of this parameter:
+-
+-        1. Type cast the value using :meth:`type_cast_value`.
+-        2. Check if the value is missing (see: :meth:`value_is_missing`), and raise
+-           :exc:`MissingParameter` if it is required.
+-        3. If a :attr:`callback` is set, call it to have the value replaced by the
+-           result of the callback. If the value was not set, the callback receive
+-           ``None``. This keep the legacy behavior as it was before the introduction of
+-           the :attr:`UNSET` sentinel.
+-
+-        :meta private:
+-        &quot;&quot;&quot;
++    def _cast_and_require_value(self, ctx: Context, value: t.Any) -&gt; t.Any:
+         # shelter `type_cast_value` from ever seeing an `UNSET` value by handling the
+         # cases in which `UNSET` gets special treatment explicitly at this layer.
+         # Subclasses can override the public `type_cast_value`, so the internal sentinel
+@@ -2664,41 +2652,61 @@ class Parameter(ABC):
+         if self.required and self.value_is_missing(value):
+             raise MissingParameter(ctx=ctx, param=self)
+ 
+-        if self.callback is not None:
+-            # Legacy case: UNSET is not exposed directly to the callback, but converted
+-            # to None.
+-            if value is UNSET:
+-                value = None
++        return value
+ 
+-            # Search for parameters with UNSET values in the context.
+-            unset_keys = {k: None for k, v in ctx.params.items() if v is UNSET}
+-            # No UNSET values, call the callback as usual.
+-            if not unset_keys:
+-                value = self.callback(ctx, self, value)
++    def _invoke_callback(self, ctx: Context, value: t.Any) -&gt; t.Any:
++        if self.callback is None:
++            return value
+ 
+-            # Legacy case: provide a temporarily manipulated context to the callback to
+-            # hide UNSET values as None.
+-            else:
+-                # Add another layer to the context stack to clearly hint that the
+-                # context is temporarily modified.
+-                with ctx:
+-                    # Update the context parameters to replace UNSET with None.
+-                    ctx.params.update(unset_keys)
+-                    # Feed these fake context parameters to the callback.
+-                    value = self.callback(ctx, self, value)
+-                    # Restore the UNSET values in the context parameters.
+-                    ctx.params.update(
+-                        {
+-                            k: UNSET
+-                            for k in unset_keys
+-                            # Only restore keys that are present and still None, in case
+-                            # the callback modified other parameters.
+-                            if k in ctx.params and ctx.params[k] is None
+-                        }
+-                    )
++        # Legacy case: UNSET is not exposed directly to the callback, but converted
++        # to None.
++        if value is UNSET:
++            value = None
++
++        # Search for parameters with UNSET values in the context.
++        unset_keys = {k: None for k, v in ctx.params.items() if v is UNSET}
++        # No UNSET values, call the callback as usual.
++        if not unset_keys:
++            return self.callback(ctx, self, value)
++
++        # Legacy case: provide a temporarily manipulated context to the callback to
++        # hide UNSET values as None.
++        # Add another layer to the context stack to clearly hint that the
++        # context is temporarily modified.
++        with ctx:
++            # Update the context parameters to replace UNSET with None.
++            ctx.params.update(unset_keys)
++            # Feed these fake context parameters to the callback.
++            value = self.callback(ctx, self, value)
++            # Restore the UNSET values in the context parameters.
++            ctx.params.update(
++                {
++                    k: UNSET
++                    for k in unset_keys
++                    # Only restore keys that are present and still None, in case
++                    # the callback modified other parameters.
++                    if k in ctx.params and ctx.params[k] is None
++                }
++            )
+ 
+         return value
+ 
++    def process_value(self, ctx: Context, value: t.Any) -&gt; t.Any:
++        &quot;&quot;&quot;Process the value of this parameter:
++
++        1. Type cast the value using :meth:`type_cast_value`.
++        2. Check if the value is missing (see: :meth:`value_is_missing`), and raise
++           :exc:`MissingParameter` if it is required.
++        3. If a :attr:`callback` is set, call it to have the value replaced by the
++           result of the callback. If the value was not set, the callback receive
++           ``None``. This keep the legacy behavior as it was before the introduction of
++           the :attr:`UNSET` sentinel.
++
++        :meta private:
++        &quot;&quot;&quot;
++        value = self._cast_and_require_value(ctx, value)
++        return self._invoke_callback(ctx, value)
++
+     def resolve_envvar_value(self, ctx: Context) -&gt; str | None:
+         &quot;&quot;&quot;Returns the value found in the environment variable(s) attached to this
+         parameter.
+@@ -2925,6 +2933,10 @@ class Option(Parameter):
+                      multiple times and recorded.  This is similar to ``nargs``
+                      in how it works but supports arbitrary number of
+                      arguments.
++    :param min_multiple: Minimum number of values required when ``multiple``
++                         is ``True``.
++    :param max_multiple: Maximum number of values allowed when ``multiple``
++                         is ``True``.
+     :param count: this flag makes an option increment an integer.
+     :param allow_from_autoenv: if this is enabled then the value of this
+                                parameter will be pulled from an environment
+@@ -2975,6 +2987,8 @@ class Option(Parameter):
+     default: t.Any | t.Callable[[], t.Any] | None
+ 
+     count: bool
++    min_multiple: int | None
++    max_multiple: int | None
+     allow_from_autoenv: bool
+     show_default: bool | str | None
+     show_choices: bool
+@@ -2999,6 +3013,8 @@ class Option(Parameter):
+         show_choices: bool = True,
+         show_envvar: bool = False,
+         deprecated: bool | str = False,
++        min_multiple: int | None = None,
++        max_multiple: int | None = None,
+         **attrs: t.Any,
+     ) -&gt; None:
+         super().__init__(
+@@ -3053,6 +3069,8 @@ class Option(Parameter):
+         self.show_default = show_default
+         self.show_choices = show_choices
+         self.show_envvar = show_envvar
++        self.min_multiple = min_multiple
++        self.max_multiple = max_multiple
+ 
+         # Phase 5: validate. Raises on illegal kwarg combinations.
+         self._validate(prompt, deprecated)
+@@ -3196,6 +3214,20 @@ class Option(Parameter):
+                 raise TypeError(&quot;&#x27;count&#x27; is not valid with &#x27;multiple&#x27;.&quot;)
+             if self.is_flag:
+                 raise TypeError(&quot;&#x27;count&#x27; is not valid with &#x27;is_flag&#x27;.&quot;)
++        if (
++            self.min_multiple is not None or self.max_multiple is not None
++        ) and not self.multiple:
++            raise TypeError(&quot;&#x27;min_multiple&#x27; and &#x27;max_multiple&#x27; require &#x27;multiple=True&#x27;.&quot;)
++        if self.min_multiple is not None and self.min_multiple &lt; 0:
++            raise ValueError(&quot;&#x27;min_multiple&#x27; must be non-negative.&quot;)
++        if self.max_multiple is not None and self.max_multiple &lt; 0:
++            raise ValueError(&quot;&#x27;max_multiple&#x27; must be non-negative.&quot;)
++        if (
++            self.min_multiple is not None
++            and self.max_multiple is not None
++            and self.min_multiple &gt; self.max_multiple
++        ):
++            raise </pre></details><details class="card"><summary><b>click-regex-param-type</b> <span class="cat">parameter-type</span>
+<span class="ok">Harbor: nop 0.0 / oracle 1.0</span><span class="meta">34 feature tests · 2434 regression tests ·
+mutants 13/15 · implementer agy · tests by agy · solve not measured</span></summary>
+<h4>Instruction (the only file the agent sees)</h4><div class="instr"># Regex validation and capture ParamType
+
+Adds a Regex ParamType that validates parameter values against a regular expression, optionally using search vs fullmatch and extracting a specific capture group. Replaces boilerplate regex callbacks with declarative validation, custom error messages, and introspection metadata.
+
+## Public API
+- `click.Regex`
+- `click.types.Regex(pattern: str | re.Pattern[str], flags: int = 0, fullmatch: bool = True, group: int | str | None = None, error_message: str | None = None) -&gt; ParamType[str]`
+- `Regex.convert(self, value: str, param: Parameter | None, ctx: Context | None) -&gt; str`
+- `Regex.to_info_dict(self) -&gt; dict[str, t.Any]`
+
+## Required behaviour
+1. Regex.__init__ raises ValueError if pattern is already a re.Pattern and flags != 0; compiles str patterns with re.compile(pattern, flags) (propagating re.error on invalid regex).
+2. If group is not None, validates at init that int groups satisfy 0 &lt;= group &lt;= self.pattern.groups and str groups exist in self.pattern.groupindex, raising ValueError otherwise. Regex.name is &#x27;regex&#x27;.
+3. to_info_dict returns {&#x27;param_type&#x27;: &#x27;Regex&#x27;, &#x27;name&#x27;: &#x27;regex&#x27;, &#x27;pattern&#x27;: self.pattern.pattern, &#x27;flags&#x27;: self.pattern.flags, &#x27;fullmatch&#x27;: self.fullmatch, &#x27;group&#x27;: self.group}.
+4. convert rejects non-str values with BadParameter, runs self.pattern.fullmatch(value) if fullmatch else self.pattern.search(value), and on no match fails with BadParameter using error_message.format(value=value, pattern=self.pattern.pattern) if provided or f&quot;{value!r} does not match pattern {self.pattern.pattern!r}.&quot;.
+5. When group is None returns match.group(0); when group is set returns match.group(group), failing with BadParameter if the capture group matched None.
+
+## Notes
+Keep all existing behaviour unchanged. Follow the project&#x27;s existing style and add docstrings.
+</div>
+<h4>Hidden feature tests</h4><pre>from __future__ import annotations
+
+import re
+
+import pytest
+
+import click
+import click.types
+
+
+def test_regex_public_api_and_name():
+    assert click.Regex is click.types.Regex
+    assert issubclass(click.Regex, click.ParamType)
+    assert click.Regex.name == &quot;regex&quot;
+
+    param_type = click.Regex(r&quot;\d+&quot;)
+    assert param_type.name == &quot;regex&quot;
+    assert param_type(None) is None
+
+
+def test_regex_init_pattern_and_flags():
+    case_sensitive = click.Regex(r&quot;abc&quot;)
+    assert case_sensitive.convert(&quot;abc&quot;, None, None) == &quot;abc&quot;
+    with pytest.raises(click.BadParameter):
+        case_sensitive.convert(&quot;ABC&quot;, None, None)
+
+    case_insensitive = click.Regex(r&quot;abc&quot;, flags=re.IGNORECASE)
+    assert case_insensitive.convert(&quot;ABC&quot;, None, None) == &quot;ABC&quot;
+
+    compiled = re.compile(r&quot;[a-z]+&quot;, re.IGNORECASE)
+    from_compiled = click.Regex(compiled)
+    assert from_compiled.convert(&quot;AbC&quot;, None, None) == &quot;AbC&quot;
+
+
+@pytest.mark.parametrize(
+    (&quot;pattern&quot;, &quot;flags&quot;),
+    [
+        (re.compile(r&quot;a&quot;), re.IGNORECASE),
+        (re.compile(r&quot;a&quot;, re.IGNORECASE), re.IGNORECASE),
+        (re.compile(r&quot;a&quot;), 1),
+    ],
+)
+def test_regex_init_compiled_pattern_with_nonzero_flags_raises(pattern, flags):
+    with pytest.raises(ValueError):
+        click.Regex(pattern, flags=flags)
+
+
+@pytest.mark.parametrize(&quot;bad_pattern&quot;, [&quot;[unclosed&quot;, &quot;(?P&lt;bad&quot;, &quot;*invalid&quot;])
+def test_regex_init_invalid_pattern_propagates_re_error(bad_pattern):
+    with pytest.raises(re.error):
+        click.Regex(bad_pattern)
+
+
+@pytest.mark.parametrize(
+    (&quot;pattern&quot;, &quot;group&quot;),
+    [
+        (r&quot;\d+&quot;, None),
+        (r&quot;\d+&quot;, 0),
+        (r&quot;(a)(b)&quot;, 0),
+        (r&quot;(a)(b)&quot;, 1),
+        (r&quot;(a)(b)&quot;, 2),
+        (r&quot;(?P&lt;first&gt;a)(?P&lt;second&gt;b)&quot;, &quot;second&quot;),
+        (re.compile(r&quot;(?P&lt;id&gt;\d+)&quot;), &quot;id&quot;),
+        (re.compile(r&quot;(\d+)&quot;), 1),
+    ],
+)
+def test_regex_init_valid_group(pattern, group):
+    param_type = click.Regex(pattern, group=group)
+    assert param_type.name == &quot;regex&quot;
+
+
+@pytest.mark.parametrize(
+    (&quot;pattern&quot;, &quot;group&quot;),
+    [
+        (r&quot;(a)&quot;, -1),
+        (r&quot;abc&quot;, 1),
+        (r&quot;(a)&quot;, 2),
+        (r&quot;abc&quot;, &quot;missing&quot;),
+        (r&quot;(?P&lt;present&gt;a)&quot;, &quot;missing&quot;),
+        (re.compile(r&quot;(?P&lt;present&gt;a)&quot;), &quot;missing&quot;),
+        (re.compile(r&quot;(a)&quot;), 2),
+    ],
+)
+def test_regex_init_invalid_group_raises(pattern, group):
+    with pytest.raises(ValueError):
+        click.Regex(pattern, group=group)
+
+
+def test_regex_to_info_dict():
+    default_type = click.Regex(r&quot;\d+&quot;)
+    assert default_type.to_info_dict() == {
+        &quot;param_type&quot;: &quot;Regex&quot;,
+        &quot;name&quot;: &quot;regex&quot;,
+        &quot;pattern&quot;: r&quot;\d+&quot;,
+        &quot;flags&quot;: re.compile(r&quot;\d+&quot;).flags,
+        &quot;fullmatch&quot;: True,
+        &quot;group&quot;: None,
+    }
+
+    flags = re.IGNORECASE | re.MULTILINE
+    custom_type = click.Regex(
+        r&quot;(\w+)&quot;,
+        flags=flags,
+        fullmatch=False,
+        group=1,
+        error_message=&quot;invalid {value}&quot;,
+    )
+    assert custom_type.to_info_dict() == {
+        &quot;param_type&quot;: &quot;Regex&quot;,
+        &quot;name&quot;: &quot;regex&quot;,
+        &quot;pattern&quot;: r&quot;(\w+)&quot;,
+        &quot;flags&quot;: re.compile(r&quot;(\w+)&quot;, flags).flags,
+        &quot;fullmatch&quot;: False,
+        &quot;group&quot;: 1,
+    }
+
+    compiled = re.compile(r&quot;(?P&lt;word&gt;\w+)&quot;, re.IGNORECASE)
+    compiled_type = click.Regex(compiled, fullmatch=False, group=&quot;word&quot;)
+    assert compiled_type.to_info_dict() == {
+        &quot;param_type&quot;: &quot;Regex&quot;,
+        &quot;name&quot;: &quot;regex&quot;,
+        &quot;pattern&quot;: compiled.pattern,
+        &quot;flags&quot;: compiled.flags,
+        &quot;fullmatch&quot;: False,
+        &quot;group&quot;: &quot;word&quot;,
+    }
+
+    cmd = click.Command(&quot;cli&quot;, params=[click.Option([&quot;--word&quot;], type=compiled_type)])
+    with click.Context(cmd) as ctx:
+        info = cmd.to_info_dict(ctx)
+    assert info[&quot;params&quot;][0][&quot;type&quot;] == compiled_type.to_info_dict()
+
+
+@pytest.mark.parametrize(&quot;bad_value&quot;, [123, 1.5, b&quot;123&quot;, [&quot;123&quot;], True, None])
+def test_regex_convert_rejects_non_str(bad_value):
+    param_type = click.Regex(r&quot;.*&quot;)
+    with pytest.raises(click.BadParameter):
+        param_type.convert(bad_value, None, None)
+
+
+def test_regex_convert_fullmatch_vs_search():
+    pattern = r&quot;\d+&quot;
+    fullmatch_type = click.Regex(pattern)
+    assert fullmatch_type.convert(&quot;123&quot;, None, None) == &quot;123&quot;
+
+    for bad_value in (&quot;123abc&quot;, &quot;abc123&quot;, &quot;&quot;):
+        with pytest.raises(click.BadParameter) as exc_info:
+            fullmatch_type.convert(bad_value, None, None)
+        assert (
+            exc_info.value.message
+            == f&quot;{bad_value!r} does not match pattern {pattern!r}.&quot;
+        )
+
+    search_type = click.Regex(pattern, fullmatch=False)
+    assert search_type.convert(&quot;abc123def&quot;, None, None) == &quot;123&quot;
+
+    param = click.Option([&quot;--num&quot;])
+    ctx = click.Context(click.Command(&quot;cli&quot;))
+    with pytest.raises(click.BadParameter) as exc_info:
+        search_type.convert(&quot;abcdef&quot;, param, ctx)
+    assert exc_info.value.message == f&quot;{&#x27;abcdef&#x27;!r} does not match pattern {pattern!r}.&quot;
+    assert exc_info.value.param is param
+    assert exc_info.value.ctx is ctx
+
+
+def test_regex_convert_custom_error_message():
+    param_type = click.Regex(
+        r&quot;\d{2}&quot;,
+        error_message=&quot;Value {value!r} does not match /{pattern}/&quot;,
+    )
+    with pytest.raises(click.BadParameter) as exc_info:
+        param_type.convert(&quot;abc&quot;, None, None)
+    assert exc_info.value.message == r&quot;Value &#x27;abc&#x27; does not match /\d{2}/&quot;
+
+    static_msg_type = click.Regex(r&quot;\d+&quot;, error_message=&quot;Digits only.&quot;)
+    with pytest.raises(click.BadParameter) as exc_info:
+        static_msg_type.convert(&quot;abc&quot;, None, None)
+    assert exc_info.value.message == &quot;Digits only.&quot;
+
+
+def test_regex_convert_capture_groups():
+    full_no_group = click.Regex(r&quot;v(\d+)\.(\d+)&quot;)
+    assert full_no_group.convert(&quot;v1.2&quot;, None, None) == &quot;v1.2&quot;
+
+    search_no_group = click.Regex(r&quot;id=(\d+)&quot;, fullmatch=False)
+    assert search_no_group.convert(&quot;user id=42 ok&quot;, None, None) == &quot;id=42&quot;
+
+    group_zero = click.Regex(r&quot;id=(\d+)&quot;, fullmatch=False, group=0)
+    assert group_zero.convert(&quot;user id=42 ok&quot;, None, None) == &quot;id=42&quot;
+
+    group_one = click.Regex(r&quot;v(\d+)\.(\d+)&quot;, group=1)
+    assert group_one.convert(&quot;v1.2&quot;, None, None) == &quot;1&quot;
+
+    group_two = click.Regex(r&quot;v(\d+)\.(\d+)&quot;, group=2)
+    assert group_two.convert(&quot;v1.2&quot;, None, None) == &quot;2&quot;
+
+    named_group = click.Regex(r&quot;v(?P&lt;major&gt;\d+)\.(?P&lt;minor&gt;\d+)&quot;, group=&quot;minor&quot;)
+    assert named_group.convert(&quot;v1.2&quot;, None, None) == &quot;2&quot;
+
+    empty_capture = click.Regex(r&quot;key=(.*)&quot;, group=1)
+    assert empty_capture.convert(&quot;key=&quot;, None, None) == &quot;&quot;
+
+    optional_int_group = click.Regex(r&quot;foo(?:-(bar))?&quot;, group=1)
+    assert optional_int_group.convert(&quot;foo-bar&quot;, None, None) == &quot;bar&quot;
+    with pytest.raises(click.BadParameter):
+        optional_int_group.convert(&quot;foo&quot;, None, None)
+
+    optional_named_group = click.Regex(r&quot;foo(?:-(?P&lt;tag&gt;bar))?&quot;, group=&quot;tag&quot;)
+    assert optional_named_group.convert(&quot;foo-bar&quot;, None, None) == &quot;bar&quot;
+    with pytest.raises(click.BadParameter):
+        optional_named_group.convert(&quot;foo&quot;, None, None)
+
+
+def test_regex_cli_integration(runner):
+    ver_pattern = r&quot;v(\d+\.\d+)&quot;
+
+    @click.command()
+    @click.option(&quot;--ver&quot;, type=click.Regex(ver_pattern, group=1), default=None)
+    @click.option(
+        &quot;--code&quot;,
+        type=click.Regex(
+            r&quot;[A-Z]{3}&quot;,
+            error_message=&quot;Bad code {value!r} for {pattern}.&quot;,
+        ),
+        default=None,
+    )
+    @click.option(&quot;--tag&quot;, type=click.Regex(r&quot;pkg(?:-(?P&lt;tag&gt;\w+))?&quot;, group=&quot;tag&quot;))
+    @click.argument(&quot;user&quot;, type=click.Regex(r&quot;user_(?P&lt;id&gt;\d+)&quot;, group=&quot;id&quot;))
+    def cli(ver, code, tag, user):
+        click.echo(f&quot;ver={ver}|code={code}|tag={tag}|user={user}&quot;)
+
+    result = runner.invoke(cli, [&quot;--ver&quot;, &quot;v2.5&quot;, &quot;--code&quot;, &quot;ABC&quot;, &quot;user_42&quot;])
+    assert result.exit_code == 0
+    assert result.output == &quot;ver=2.5|code=ABC|tag=None|user=42\n&quot;
+
+    result = runner.invoke(cli, [&quot;--ver&quot;, &quot;2.5&quot;, &quot;user_42&quot;])
+    assert result.exit_code == 2
+    expected_err = (
+        &quot;Error: Invalid value for &#x27;--ver&#x27;: &quot;
+        f&quot;{&#x27;2.5&#x27;!r} does not match pattern {ver_pattern!r}.&quot;
+    )
+    assert expected_err in result.output
+
+    result = runner.invoke(cli, [&quot;--code&quot;, &quot;xyz&quot;, &quot;user_42&quot;])
+    assert result.exit_code == 2
+    assert (
+        &quot;Error: Invalid value for &#x27;--code&#x27;: Bad code &#x27;xyz&#x27; for [A-Z]{3}.&quot;
+        in result.output
+    )
+
+    result = runner.invoke(cli, [&quot;--tag&quot;, &quot;pkg&quot;, &quot;user_42&quot;])
+    assert result.exit_code == 2
+    assert &quot;Error: Invalid value for &#x27;--tag&#x27;:&quot; in result.output
+</pre><h4>Reference solution</h4><pre>diff --git a/docs/api.md b/docs/api.md
+index df62cf5..aedd02f 100644
+--- a/docs/api.md
++++ b/docs/api.md
+@@ -256,6 +256,10 @@ classes and functions.
+ .. autoclass:: DateTime
+ ```
+ 
++```{eval-rst}
++.. autoclass:: Regex
++```
++
+ ```{eval-rst}
+ .. autoclass:: Tuple
+ ```
+diff --git a/src/click/__init__.py b/src/click/__init__.py
+index a34ab02..207e13b 100644
+--- a/src/click/__init__.py
++++ b/src/click/__init__.py
+@@ -63,6 +63,7 @@ from .types import INT as INT
+ from .types import IntRange as IntRange
+ from .types import ParamType as ParamType
+ from .types import Path as Path
++from .types import Regex as Regex
+ from .types import STRING as STRING
+ from .types import Tuple as Tuple
+ from .types import UNPROCESSED as UNPROCESSED
+diff --git a/src/click/types.py b/src/click/types.py
+index b6e98a9..6be4529 100644
+--- a/src/click/types.py
++++ b/src/click/types.py
+@@ -4,6 +4,7 @@ import abc
+ import collections.abc as cabc
+ import enum
+ import os
++import re
+ import stat
+ import sys
+ import typing as t
+@@ -590,6 +591,125 @@ class DateTime(ParamType[datetime]):
+         return &quot;DateTime&quot;
+ 
+ 
++class Regex(ParamType[str]):
++    &quot;&quot;&quot;Validate and optionally extract a capture group from a string value
++    using a regular expression.
++
++    :param pattern: A regular expression pattern string or compiled
++        :class:`re.Pattern`.
++    :param flags: Regex compilation flags passed to :func:`re.compile` when
++        ``pattern`` is a string. Must be ``0`` when ``pattern`` is already
++        compiled.
++    :param fullmatch: If ``True`` (the default), use
++        :meth:`re.Pattern.fullmatch`; otherwise use :meth:`re.Pattern.search`.
++    :param group: Optional capture group index or name to return instead of the
++        entire match.
++    :param error_message: Optional custom error message template formatted with
++        ``value`` and ``pattern`` when the input does not match.
++    &quot;&quot;&quot;
++
++    name = &quot;regex&quot;
++
++    pattern: re.Pattern[str]
++    fullmatch: bool
++    group: int | str | None
++    error_message: str | None
++
++    def __init__(
++        self,
++        pattern: str | re.Pattern[str],
++        flags: int = 0,
++        fullmatch: bool = True,
++        group: int | str | None = None,
++        error_message: str | None = None,
++    ) -&gt; None:
++        if isinstance(pattern, re.Pattern):
++            if flags != 0:
++                raise ValueError(
++                    &quot;Cannot pass &#x27;flags&#x27; when &#x27;pattern&#x27; is already a compiled&quot;
++                    &quot; re.Pattern.&quot;
++                )
++            self.pattern = pattern
++        else:
++            self.pattern = re.compile(pattern, flags)
++
++        if group is not None:
++            if isinstance(group, bool):
++                raise ValueError(f&quot;Invalid capture group: {group!r}.&quot;)
++            if isinstance(group, int):
++                if not 0 &lt;= group &lt;= self.pattern.groups:
++                    raise ValueError(
++                        f&quot;Capture group {group} out of range 0..{self.pattern.groups}.&quot;
++                    )
++            elif isinstance(group, str):
++                if group not in self.pattern.groupindex:
++                    raise ValueError(
++                        f&quot;Capture group {group!r} not found in pattern&quot;
++                        f&quot; {self.pattern.pattern!r}.&quot;
++                    )
++            else:
++                raise ValueError(f&quot;Invalid capture group: {group!r}.&quot;)
++
++        self.fullmatch = fullmatch
++        self.group = group
++        self.error_message = error_message
++
++    def to_info_dict(self) -&gt; dict[str, t.Any]:
++        &quot;&quot;&quot;Return introspection metadata for this ``Regex`` parameter type.&quot;&quot;&quot;
++        return {
++            **super().to_info_dict(),
++            &quot;pattern&quot;: self.pattern.pattern,
++            &quot;flags&quot;: self.pattern.flags,
++            &quot;fullmatch&quot;: self.fullmatch,
++            &quot;group&quot;: self.group,
++        }
++
++    def convert(
++        self, value: str, param: Parameter | None, ctx: Context | None
++    ) -&gt; str:
++        &quot;&quot;&quot;Validate ``value`` against :attr:`pattern` and return the matched
++        text or requested capture group.
++        &quot;&quot;&quot;
++        if not isinstance(value, str):
++            self.fail(
++                _(&quot;{value!r} is not a valid string.&quot;).format(value=value),
++                param,
++                ctx,
++            )
++
++        match = (
++            self.pattern.fullmatch(value)
++            if self.fullmatch
++            else self.pattern.search(value)
++        )
++
++        if match is None:
++            if self.error_message is not None:
++                message = self.error_message.format(
++                    value=value, pattern=self.pattern.pattern
++                )
++            else:
++                message = _(&quot;{value!r} does not match pattern {pattern!r}.&quot;).format(
++                    value=value, pattern=self.pattern.pattern
++                )
++            self.fail(message, param, ctx)
++
++        if self.group is None:
++            return match.group(0)
++
++        captured = match.group(self.group)
++        if captured is None:
++            self.fail(
++                _(&quot;Capture group {group!r} did not match in {value!r}.&quot;).format(
++                    group=self.group, value=value
++                ),
++                param,
++                ctx,
++            )
++
++        return captured
++
++
+ class _NumberParamTypeBase(
+     ParamType[_ValueT_co], t.Generic[_ValueT_contra, _ValueT_co]
+ ):
+</pre></details></body></html>

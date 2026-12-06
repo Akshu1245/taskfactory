@@ -1,0 +1,154 @@
+diff --git a/src/click/core.py b/src/click/core.py
+index e4b6b57..bd406e1 100644
+--- a/src/click/core.py
++++ b/src/click/core.py
+@@ -2147,6 +2147,9 @@ class CommandCollection(Group):
+ 
+     :param name: The name of the group command.
+     :param sources: A list of :class:`Group` objects to look up commands from.
++    :param on_conflict: How to resolve colliding exported command names across
++        this group and its sources: ``'first'`` (default), ``'last'``, or
++        ``'error'``.
+     :param kwargs: Other arguments passed to :class:`Group`.
+ 
+     .. versionchanged:: 8.2
+@@ -2155,45 +2158,124 @@ class CommandCollection(Group):
+     """
+ 
+     sources: list[Group]
++    on_conflict: t.Literal["first", "last", "error"]
+ 
+     def __init__(
+         self,
+         name: str | None = None,
+         sources: list[Group] | None = None,
++        on_conflict: t.Literal["first", "last", "error"] = "first",
+         **kwargs: t.Any,
+     ) -> None:
++        if on_conflict not in ("first", "last", "error"):
++            raise ValueError(
++                f"Invalid 'on_conflict' policy: {on_conflict!r}. "
++                "Expected 'first', 'last', or 'error'."
++            )
++
+         super().__init__(name, **kwargs)
+         #: The list of registered groups.
+         self.sources = sources or []
++        #: Policy for resolving colliding exported command names.
++        self.on_conflict = on_conflict
++        self._source_prefixes: list[tuple[Group, str]] = [
++            (source, "") for source in self.sources
++        ]
++
++        if self.on_conflict == "error":
++            self.list_commands(self.context_class(self))
++
++    def _iter_sources(self) -> cabc.Iterator[tuple[Group, str]]:
++        remaining = list(self._source_prefixes)
++        for group in self.sources:
++            prefix = ""
++            for i, (recorded_group, recorded_prefix) in enumerate(remaining):
++                if recorded_group is group:
++                    prefix = recorded_prefix
++                    remaining.pop(i)
++                    break
++            yield group, prefix
++
++    def _iter_source_commands(
++        self, ctx: Context, cmd_name: str, reverse: bool = False
++    ) -> cabc.Iterator[Command]:
++        sources = self._iter_sources()
++        if reverse:
++            sources = reversed(list(sources))
++
++        for source, prefix in sources:
++            if prefix and not cmd_name.startswith(prefix):
++                continue
++            cmd = source.get_command(ctx, cmd_name[len(prefix) :])
++            if cmd is not None:
++                yield cmd
++
++    def add_source(self, group: Group, *, prefix: str | None = None) -> None:
++        """Add a group as a source of commands.
++
++        :param group: The :class:`Group` to add as a command source.
++        :param prefix: Optional prefix prepended to command names exported
++            from ``group``.
++        """
++        prefix_str = prefix or ""
++
++        if self.on_conflict == "error":
++            ctx = self.context_class(self)
++            existing = set(self.list_commands(ctx))
++            incoming = {f"{prefix_str}{name}" for name in group.list_commands(ctx)}
++            conflicts = existing & incoming
++            if conflicts:
++                conflict_list = ", ".join(sorted(conflicts))
++                raise ValueError(f"Conflicting command name(s): {conflict_list}")
+ 
+-    def add_source(self, group: Group) -> None:
+-        """Add a group as a source of commands."""
+         self.sources.append(group)
++        self._source_prefixes.append((group, prefix_str))
+ 
+     def get_command(self, ctx: Context, cmd_name: str) -> Command | None:
+-        rv = super().get_command(ctx, cmd_name)
+-
+-        if rv is not None:
++        own_cmd = super().get_command(ctx, cmd_name)
++
++        if self.on_conflict == "first":
++            if own_cmd is not None:
++                return own_cmd
++            rv = next(self._iter_source_commands(ctx, cmd_name), None)
++            if rv is not None and self.chain:
++                _check_nested_chain(self, cmd_name, rv)
+             return rv
+ 
+-        for source in self.sources:
+-            rv = source.get_command(ctx, cmd_name)
+-
++        if self.on_conflict == "last":
++            rv = next(self._iter_source_commands(ctx, cmd_name, reverse=True), None)
+             if rv is not None:
+                 if self.chain:
+                     _check_nested_chain(self, cmd_name, rv)
+-
+                 return rv
++            return own_cmd
+ 
+-        return None
++        rv = own_cmd
++        from_source = False
++        for cmd in self._iter_source_commands(ctx, cmd_name):
++            if rv is not None:
++                raise ValueError(f"Conflicting command name(s): {cmd_name}")
++            rv = cmd
++            from_source = True
+ 
+-    def list_commands(self, ctx: Context) -> list[str]:
+-        rv: set[str] = set(super().list_commands(ctx))
++        if rv is not None and from_source and self.chain:
++            _check_nested_chain(self, cmd_name, rv)
+ 
+-        for source in self.sources:
+-            rv.update(source.list_commands(ctx))
++        return rv
+ 
+-        return sorted(rv)
++    def list_commands(self, ctx: Context) -> list[str]:
++        seen: set[str] = set(super().list_commands(ctx))
++
++        for source, prefix in self._iter_sources():
++            source_names = {f"{prefix}{name}" for name in source.list_commands(ctx)}
++            if self.on_conflict == "error":
++                conflicts = seen & source_names
++                if conflicts:
++                    conflict_list = ", ".join(sorted(conflicts))
++                    raise ValueError(f"Conflicting command name(s): {conflict_list}")
++            seen.update(source_names)
++
++        return sorted(seen)
+ 
+ 
+ def _check_iter(value: cabc.Iterable[V]) -> cabc.Iterator[V]:
